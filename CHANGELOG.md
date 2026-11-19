@@ -1,0 +1,21 @@
+# Jurnal de modificări
+
+## 0.2.0
+
+**Desen 2D**
+- Harta e mereu disponibilă în bara laterală; butonul de confirmare se numește „Inserează harta aici”.
+- Shift sau Ctrl apăsat: harta stă pe loc, iar tragerea selectează elemente (dreptunghi); click comută selecția.
+- Click dreapta: meniu cu Copiază, Taie, Lipește, Duplică, Mută, Aliniază/Distribuie, Rotește 90°, Oglindește, Grupează, Selectează tot, Șterge.
+- Scurtături: Ctrl+C/X/V, Ctrl+Shift+Z (refă), Ctrl+G / Ctrl+Shift+G (grupează / desparte).
+- Polilinie (P): un singur tronson cu puncte de inflexiune; dublu-click pe tronson adaugă/scoate un punct, punctele se trag cu mouse-ul. Lungimea, exportul DXF și calculele folosesc traseul real.
+- Riglă (M): măsoară distanțe pe desen.
+- Componentele se pot trage din paletă direct pe desen.
+- Tronsoanele cu viteza în afara 0,5–2,5 m/s apar în roșu.
+- Mesaj când harta nu se poate încărca (fără internet).
+- Bara 2D/3D rămâne vizibilă la derulare; indicator „Salvat / Se salvează” în bara de sus.
+
+**Rezultate (pasul 9)**
+- Profil longitudinal, deviz estimativ cu prețuri unitare și comparare de variante.
+
+**Intern**
+- `canvas.rs` împărțit în module (`draw`, `edit`, `geometry`, `tests`).

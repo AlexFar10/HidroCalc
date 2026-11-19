@@ -1,6 +1,6 @@
 [package]
 name = "hidro-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "HidroCalc - logica de domeniu (calcule hidraulice, cote de teren), fără dependențe de interfață"
 authors = ["Alexandru Farcaș & Bogdan Stana"]
 license = "Proprietary"

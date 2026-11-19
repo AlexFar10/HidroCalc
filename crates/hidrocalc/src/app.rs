@@ -3,7 +3,7 @@
 
 use crate::db::{Db, IndexEntry};
 use crate::i18n::{I18n, Lang};
-use crate::network_ui::{ExportId, NetworkUi};
+use crate::network_ui::{self, ExportId, NetworkUi};
 use crate::steps;
 use crate::theme;
 use crate::widgets::{self, pal};
@@ -460,6 +460,16 @@ impl HidroApp {
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if has_project {
+                        let (key, color) = if self.db.is_none() || self.save_error.is_some() {
+                            ("app.saveStateFailed", p.danger)
+                        } else if self.dirty_since.is_some() || self.project != self.saved {
+                            ("app.saveStateSaving", p.muted)
+                        } else {
+                            ("app.saveStateSaved", p.muted)
+                        };
+                        ui.label(RichText::new(self.t.t(key)).size(12.0).color(color));
+                    }
                     if !has_project {
                         let tip = if s.dark { self.t.t("nav.switchToLight") } else { self.t.t("nav.switchToDark") };
                         let dark = s.dark;
@@ -584,7 +594,11 @@ impl HidroApp {
                 vec![
                     (v(&["←", "↑", "→", "↓"]), t.t("help.planMove").to_string()),
                     (v(&["PageDown", "PageUp"]), t.t("help.planCycle").to_string()),
-                    (v(&["V", "L", "R", "S", "H", "G", "A", "U", "T", "E"]), t.t("help.planTools").to_string()),
+                    (v(&["V", "L", "P", "R", "S", "H", "G", "A", "U", "T", "M", "E"]), t.t("help.planTools").to_string()),
+                    (v(&["Shift", "Ctrl"]), t.t("help.planMulti").to_string()),
+                    (vec![cmd("C"), cmd("X"), cmd("V")], t.t("help.planCopy").to_string()),
+                    (vec![format!("{}+Shift+Z", ctx.format_modifiers(egui::Modifiers::COMMAND))], t.t("help.planRedo").to_string()),
+                    (vec![cmd("G"), format!("{}+Shift+G", ctx.format_modifiers(egui::Modifiers::COMMAND))], t.t("help.planGroup").to_string()),
                     (v(&["Enter"]), t.t("help.planEnter").to_string()),
                     (v(&["+", "−"]), t.t("help.planZoom").to_string()),
                     (v(&["Delete"]), t.t("help.planDel").to_string()),
@@ -663,6 +677,8 @@ impl HidroApp {
                     }
                     ui.add_space(8.0);
                     ui.add(egui::Label::new(RichText::new(t.t("help.focusHint")).size(12.0).color(p.muted)).wrap());
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("HidroCalc {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(p.muted));
                 });
             });
         if s != self.settings {
@@ -926,6 +942,9 @@ impl HidroApp {
             if self.db.is_none() {
                 widgets::alert(ui, self.t.t("app.notSaved"), true);
                 ui.add_space(8.0);
+            }
+            if step == 8 && self.project.is_some() {
+                network_ui::step8_bar(ui, &self.t, &mut self.net_ui);
             }
             let viewport_w = ui.available_width();
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();

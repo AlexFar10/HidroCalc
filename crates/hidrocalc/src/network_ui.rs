@@ -37,6 +37,8 @@ pub struct NetworkUi {
     pub save_now: bool,
     /// Un export rulează (butoanele se blochează).
     pub export_busy: bool,
+    /// Numele variantei de salvat (pasul 9).
+    pub variant_name: String,
 }
 
 /// Tipurile de export din panoul de la pasul 9.
@@ -404,12 +406,8 @@ fn inspector(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) {
     });
 }
 
-pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) -> Option<u32> {
-    let pl = pal(ui);
-    let mut go = None;
-    let title = t.list("steps.names").get(7).cloned().unwrap_or_default();
-    w::step_header(ui, title, t.t("native.step8Subtitle"));
-
+/// Bara de deasupra desenului (2D / 3D, ecran complet): rămâne vizibilă la derularea paginii.
+pub fn step8_bar(ui: &mut Ui, t: &I18n, st: &mut NetworkUi) {
     ui.horizontal(|ui| {
         let labels = [t.t("view3d.mode2D"), t.t("view3d.mode3D")];
         if let Some(i) = w::segmented(ui, &labels, st.show_3d as usize) {
@@ -425,6 +423,15 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) -> 
     if st.expanded && ui.input(|i| i.key_pressed(egui::Key::Escape)) && st.canvas.selected.is_none() {
         st.expanded = false;
     }
+    ui.add_space(4.0);
+}
+
+pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) -> Option<u32> {
+    let pl = pal(ui);
+    let mut go = None;
+    let title = t.list("steps.names").get(7).cloned().unwrap_or_default();
+    w::step_header(ui, title, t.t("native.step8Subtitle"));
+
     ui.add_space(4.0);
     let area_h = area_height(ui, st.expanded);
     w::card(ui, |ui| {
@@ -664,6 +671,11 @@ pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net
             results_table(ui, t, p, None);
         });
         ui.add_space(10.0);
+        crate::estimate::profile_card(ui, t, p);
+        ui.add_space(10.0);
+        crate::estimate::cost_card(ui, t, p, r);
+        ui.add_space(10.0);
+        crate::estimate::variants_card(ui, t, p, r, &mut net.variant_name);
         ui.add_space(10.0);
         export_panel(ui, t, p, net);
         w::step_nav(ui, t, Some(8), None)

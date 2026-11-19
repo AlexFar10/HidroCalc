@@ -323,6 +323,40 @@ pub struct SchemaElement {
     pub extra: Extra,
 }
 
+impl SchemaElement {
+    /// Punctele intermediare (de inflexiune) ale unui tronson, în ordine, în „pixeli lume”.
+    pub fn bends(&self) -> Vec<(f64, f64)> {
+        let Some(Value::Array(a)) = self.extra.get("pts") else { return Vec::new() };
+        a.iter()
+            .filter_map(|p| {
+                let p = p.as_array()?;
+                Some((p.first()?.as_f64()?, p.get(1)?.as_f64()?))
+            })
+            .collect()
+    }
+
+    pub fn set_bends(&mut self, pts: &[(f64, f64)]) {
+        if pts.is_empty() {
+            self.extra.remove("pts");
+        } else {
+            self.extra.insert("pts".into(), Value::Array(pts.iter().map(|(x, y)| serde_json::json!([x, y])).collect()));
+        }
+    }
+
+    /// Traseul tronsonului: capătul amonte, punctele de inflexiune, capătul aval.
+    pub fn path(&self) -> Vec<(f64, f64)> {
+        let mut v = vec![(self.x, self.y)];
+        v.extend(self.bends());
+        v.push((self.x2.unwrap_or(self.x), self.y2.unwrap_or(self.y)));
+        v
+    }
+
+    /// Lungimea traseului în „pixeli lume” (suma segmentelor).
+    pub fn path_length(&self) -> f64 {
+        self.path().windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ProjectData {

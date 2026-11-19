@@ -116,3 +116,30 @@ pub fn velocity_scatter(ui: &mut Ui, points: &[(String, f64, f64)], height: f32)
         });
     }
 }
+
+/// Profil longitudinal: terenul (`ground`, perechi distanță–cotă, în ordine) și axul conductei
+/// la adâncimea `depth` sub teren. Segmentele neconsecutive (tronsoane fără cote între ele) se unesc.
+pub fn profile(ui: &mut Ui, ground: &[(f64, f64)], depth: f64, ground_name: &str, pipe_name: &str, height: f32) {
+    let p = pal(ui);
+    let (x_max, z_min, z_max) = ground.iter().fold((0.0f64, f64::MAX, f64::MIN), |(x, lo, hi), (gx, gz)| (x.max(*gx), lo.min(*gz - depth), hi.max(*gz)));
+    let span = (z_max - z_min).max(1.0);
+    let (lo, hi) = (z_min - span * 0.1, z_max + span * 0.1);
+    let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), height), Sense::hover());
+    let r = resp.rect;
+    let plot = Rect::from_min_max(Pos2::new(r.left() + 56.0, r.top() + 6.0), Pos2::new(r.right() - 8.0, r.bottom() - 22.0));
+    let pos = |x: f64, z: f64| Pos2::new(plot.left() + (x / x_max.max(1e-9)) as f32 * plot.width(), plot.bottom() - ((z - lo) / (hi - lo)) as f32 * plot.height());
+    for i in 0..=4 {
+        let f = i as f64 / 4.0;
+        let z = lo + (hi - lo) * f;
+        let y = pos(0.0, z).y;
+        painter.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0, p.border));
+        painter.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, fmt(z, 1), FontId::proportional(10.5), p.muted);
+        let x = x_max * f;
+        painter.text(Pos2::new(pos(x, lo).x, plot.bottom() + 4.0), Align2::CENTER_TOP, format!("{x:.0} m"), FontId::proportional(10.5), p.muted);
+    }
+    let ground_pts: Vec<Pos2> = ground.iter().map(|(x, z)| pos(*x, *z)).collect();
+    let pipe_pts: Vec<Pos2> = ground.iter().map(|(x, z)| pos(*x, *z - depth)).collect();
+    painter.add(egui::Shape::line(ground_pts, Stroke::new(2.0, GREEN)));
+    painter.add(egui::Shape::line(pipe_pts, Stroke::new(2.0, CYAN)));
+    painter.text(plot.right_top() + Vec2::new(-4.0, 4.0), Align2::RIGHT_TOP, format!("— {ground_name}   — {pipe_name}"), FontId::proportional(11.0), p.muted);
+}

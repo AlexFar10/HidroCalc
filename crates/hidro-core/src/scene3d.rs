@@ -368,7 +368,7 @@ pub fn build(inp: &Input) -> Scene {
                 ground_end: to_vec(x2, y2, g_dn),
                 d_ext: sec.map_or(0.0, |s| s.d_std_ext),
                 color: sec.and_then(|s| s.color.clone()).or_else(|| tr.color.clone()),
-                length_m: sec.map(|s| s.length).or(tr.override_length).unwrap_or(((x2 - tr.x).hypot(y2 - tr.y)) * m),
+                length_m: sec.map(|s| s.length).or(tr.override_length).unwrap_or(tr.path_length() * m),
             }
         })
         .collect();

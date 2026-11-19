@@ -171,8 +171,7 @@ pub fn build_sections_from_schema(schema: &[SchemaElement], existing: &[NetworkS
         .iter()
         .zip(&prev_of)
         .map(|((tr, group), prev)| {
-            let (ex, ey) = tronson_end(tr);
-            let len_m = (ex - tr.x).hypot(ey - tr.y) * mpp;
+            let len_m = tr.path_length() * mpp;
             let name = tr.label.clone().unwrap_or_else(|| "Tr".into());
             let mut s = match prev {
                 Some(p) => NetworkSection { name, ..(*p).clone() },

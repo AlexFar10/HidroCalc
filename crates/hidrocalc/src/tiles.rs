@@ -194,6 +194,11 @@ impl TileCache {
         None
     }
 
+    /// Cel puțin o dală a eșuat recent (de obicei: fără conexiune la internet).
+    pub fn failing(&self) -> bool {
+        self.entries.values().any(|e| matches!(e, Entry::Error(at) if at.elapsed() < ERROR_RETRY))
+    }
+
     /// Doar din cache (fără cerere), pentru dala părinte.
     pub fn peek(&self, key: TileKey) -> Option<egui::TextureId> {
         match self.entries.get(&key) {

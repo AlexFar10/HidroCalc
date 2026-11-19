@@ -83,7 +83,9 @@ fn entities(out: &mut Dxf, els: &[SchemaElement], m: f64) {
             SchemaKind::Tronson => {
                 let (x1, y1) = (tx(el.x), ty(el.y));
                 let (x2, y2) = (tx(el.x2.unwrap_or(el.x)), ty(el.y2.unwrap_or(el.y)));
-                out.line(x1, y1, x2, y2, "TRONSOANE");
+                for w in el.path().windows(2) {
+                    out.line(tx(w[0].0), ty(w[0].1), tx(w[1].0), ty(w[1].1), "TRONSOANE");
+                }
                 if let Some(l) = &el.label {
                     out.text((x1 + x2) / 2.0, (y1 + y2) / 2.0 + text_h, l, text_h, "TEXTE");
                 }
