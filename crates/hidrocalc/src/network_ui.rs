@@ -17,10 +17,23 @@ pub enum Tab {
     Diameters,
 }
 
+/// Taburile paginii de rezultate (pasul 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResultsTab {
+    #[default]
+    Summary,
+    Network,
+    Cost,
+    Export,
+}
+
 /// Starea de interfață a pasului 8 (nu se salvează în proiect).
 #[derive(Default)]
 pub struct NetworkUi {
     pub tab: Tab,
+    pub results_tab: ResultsTab,
+    /// Cerere de a derula pagina la cardul de verificare.
+    pub scroll_to_check: bool,
     pub selected: Option<String>,
     pub error: Option<NetworkError>,
     pub notice: Option<(String, std::time::Instant)>,
@@ -140,9 +153,18 @@ fn override_cell(ui: &mut Ui, id: egui::Id, ov: &mut Option<f64>, computed: f64,
     let p = pal(ui);
     let edit_id = id.with("e");
     let focused = ui.memory(|m| m.has_focus(edit_id));
-    let mut buf = if focused { ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default() } else { ov.map(|v| format!("{v}")).unwrap_or_default() };
+    let mut buf = if focused { ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default() } else { ov.map(w::display_num).unwrap_or_default() };
     let color = if ov.is_some() { p.accent } else { p.muted };
-    let resp = ui.add_sized([74.0, 24.0], egui::TextEdit::singleline(&mut buf).id(edit_id).font(egui::TextStyle::Monospace).text_color(color).hint_text(fmt(computed, dec)));
+    let resp = ui.add_sized(
+        [74.0, 30.0],
+        egui::TextEdit::singleline(&mut buf)
+            .id(edit_id)
+            .align(egui::Align2::LEFT_CENTER)
+            .font(egui::TextStyle::Monospace)
+            .text_color(color)
+            .hint_text(fmt(computed, dec))
+            .margin(egui::Margin::symmetric(7, 4)),
+    );
     if resp.changed() {
         if buf.trim().is_empty() {
             *ov = None;
@@ -159,7 +181,7 @@ fn override_cell(ui: &mut Ui, id: egui::Id, ov: &mut Option<f64>, computed: f64,
 fn opt_num(ui: &mut Ui, id: egui::Id, v: &mut Option<f64>) -> bool {
     let edit_id = id.with("e");
     let focused = ui.memory(|m| m.has_focus(edit_id));
-    let mut buf = if focused { ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default() } else { v.map(|x| format!("{x}")).unwrap_or_default() };
+    let mut buf = if focused { ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default() } else { v.map(w::display_num).unwrap_or_default() };
     let resp = ui.add(egui::TextEdit::singleline(&mut buf).id(edit_id).desired_width(ui.available_width() - 20.0).font(egui::TextStyle::Monospace).hint_text("—"));
     let mut changed = false;
     if resp.changed() {
@@ -177,7 +199,7 @@ fn opt_num(ui: &mut Ui, id: egui::Id, v: &mut Option<f64>) -> bool {
 
 fn header(ui: &mut Ui, text: &str, tip: Option<&str>) {
     let p = pal(ui);
-    let r = ui.label(RichText::new(text).size(11.0).strong().color(p.muted));
+    let r = ui.label(RichText::new(text).size(12.0).strong().color(p.muted));
     if let Some(tip) = tip {
         r.on_hover_text(tip);
     }
@@ -230,7 +252,7 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
                     }
                     ui.label("");
                     let g = if groups[i].is_empty() { t.t("step8.mainSchema") } else { groups[i].as_str() };
-                    ui.label(RichText::new(g.to_uppercase()).size(10.5).strong().color(pl.muted));
+                    ui.label(RichText::new(g.to_uppercase()).size(12.0).strong().color(pl.muted));
                     ui.end_row();
                 }
                 let s = &mut p.network_sections[i];
@@ -254,7 +276,7 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
                     selected = if is_sel { None } else { Some(s.id.clone()) };
                 }
                 if editable {
-                    let r = ui.add_sized([84.0, 24.0], egui::TextEdit::singleline(&mut s.name));
+                    let r = ui.add_sized([84.0, 30.0], egui::TextEdit::singleline(&mut s.name).align(egui::Align2::LEFT_CENTER));
                     if r.changed() {
                         // Redenumirea din tabel se vede și pe desen (legătura e prin id).
                         if let Some(sid) = &s.schema_id {
@@ -269,9 +291,7 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
                     override_cell(ui, id.with("qie"), &mut s.q_ie_override, s.q_ie, 3);
                     override_cell(ui, id.with("qc"), &mut s.q_c_override, s.q_c, 3);
                     let before = s.length;
-                    ui.scope(|ui| {
-                        ui.set_min_width(74.0);
-                        ui.set_max_width(74.0);
+                    ui.allocate_ui_with_layout(egui::vec2(74.0, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         w::num_input(ui, id.with("l"), &mut s.length);
                     });
                     if s.length != before {
@@ -343,7 +363,7 @@ fn inspector(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) {
     let s = &mut p.network_sections[idx];
     w::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t.t("step8.selected")).size(10.5).strong().color(pl.muted));
+            ui.label(RichText::new(t.t("step8.selected")).size(12.0).strong().color(pl.muted));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add(egui::Button::new("✕").frame(false)).on_hover_text(t.t("common.close")).clicked() {
                     st.selected = None;
@@ -372,7 +392,7 @@ fn inspector(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) {
         if v_warn {
             let low = s.v_real < VELOCITY_MIN;
             let limit = if low { VELOCITY_MIN } else { VELOCITY_MAX };
-            let msg = t.tf(if low { "native.velocityLow" } else { "native.velocityHigh" }, &[("v", &fmt(s.v_real, 3)), ("limit", &format!("{limit}"))]);
+            let msg = t.tf(if low { "native.velocityLow" } else { "native.velocityHigh" }, &[("v", &fmt(s.v_real, 3)), ("limit", &w::display_num(limit))]);
             w::alert(ui, &msg, false);
         }
         ui.separator();
@@ -396,25 +416,33 @@ fn inspector(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) {
                     _ => None,
                 };
                 if let Some((b, c)) = badge {
-                    ui.label(RichText::new(b).size(10.0).color(c));
+                    ui.label(RichText::new(b).size(12.0).color(c));
                 }
             });
             ui.horizontal(|ui| {
                 if opt_num(ui, id.with(label), val) {
                     *src = val.map(|_| "manual".to_string());
                 }
-                ui.label(RichText::new("m").size(11.0).color(pl.muted));
+                ui.label(RichText::new("m").size(12.0).color(pl.muted));
             });
         }
     });
 }
 
 /// Bara de deasupra desenului (2D / 3D, ecran complet): rămâne vizibilă la derularea paginii.
-pub fn step8_bar(ui: &mut Ui, t: &I18n, st: &mut NetworkUi) {
+pub fn step8_bar(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, st: &mut NetworkUi) {
     ui.horizontal(|ui| {
         let labels = [t.t("view3d.mode2D"), t.t("view3d.mode3D")];
         if let Some(i) = w::segmented(ui, &labels, st.show_3d as usize) {
             st.show_3d = i == 1;
+        }
+        if !p.network_sections.is_empty() {
+            let error = st.error.as_ref().map(|e| error_text(t, e));
+            if crate::check_ui::summary(ui, t, p, r, error) {
+                st.tab = Tab::Sections;
+                st.expanded = false;
+                st.scroll_to_check = true;
+            }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let key = if st.expanded { "native.exitFullscreen" } else { "native.fullscreen" };
@@ -436,6 +464,7 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
 
     ui.add_space(4.0);
     let area_h = area_height(ui, st.expanded);
+    st.canvas.problems = crate::check_ui::problem_sections(p, r);
     w::card(ui, |ui| {
         if st.show_3d {
             st.view3d.ui(ui, t, p, area_h);
@@ -447,21 +476,17 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
             if !st.expanded {
                 resize_grip(ui, t);
             }
-            ui.label(RichText::new(t.t("native.canvasHint")).size(11.0).color(pl.muted));
+            ui.label(RichText::new(t.t("native.canvasHint")).size(12.0).color(pl.muted));
         }
     });
     let n_schema = schema::count_tronsoane(&p.network_schema);
     ui.add_space(10.0);
 
-    ui.horizontal(|ui| {
-        for (tab, key) in [(Tab::Sections, "step8.tabSections"), (Tab::Constants, "step8.tabConstants"), (Tab::Diameters, "step8.tabDiameters")] {
-            let sel = st.tab == tab;
-            let txt = RichText::new(t.t(key)).strong().color(if sel { pl.accent } else { pl.muted });
-            if ui.add(egui::Button::new(txt).fill(if sel { pl.accent_soft } else { egui::Color32::TRANSPARENT }).stroke(Stroke::NONE)).clicked() {
-                st.tab = tab;
-            }
-        }
-    });
+    let tabs = [Tab::Sections, Tab::Constants, Tab::Diameters];
+    let current = tabs.iter().position(|x| *x == st.tab).unwrap_or(0);
+    if let Some(i) = w::tabs(ui, &[t.t("step8.tabSections"), t.t("step8.tabConstants"), t.t("step8.tabDiameters")], current) {
+        st.tab = tabs[i];
+    }
     ui.add_space(6.0);
 
     match st.tab {
@@ -475,21 +500,21 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
                         t.t("step8.roughness"),
                         &mut c.roughness,
                         Some("m"),
-                        Some(t.tip("Rugozitatea absolută a peretelui conductei (k), folosită în Darcy-Weisbach. Pentru PEHD: ~0.0001 m.")),
+                        Some(t.tip("Rugozitatea absolută a peretelui conductei (k), folosită în Darcy-Weisbach. Pentru PEHD: ~0,0001 m.")),
                     );
                     w::num_field(
                         &mut col[1],
                         t.t("step8.viscosity"),
                         &mut c.viscosity,
                         Some("m²/s"),
-                        Some(t.tip("Vâscozitatea cinematică a apei, folosită la numărul Reynolds. La 10°C: 1.31×10⁻⁶ m²/s.")),
+                        Some(t.tip("Vâscozitatea cinematică a apei, folosită la numărul Reynolds. La 10°C: 1,31×10⁻⁶ m²/s.")),
                     );
                     w::num_field(
                         &mut col[2],
                         t.t("step8.economicVelocity"),
                         &mut c.economic_velocity,
                         Some("m/s"),
-                        Some(t.tip("Viteza economică folosită pentru predimensionarea diametrului D_calc. Sursă: NP 133 (uzual 0.7–1.5 m/s).")),
+                        Some(t.tip("Viteza economică folosită pentru predimensionarea diametrului D_calc. Sursă: NP 133 (uzual 0,7–1,5 m/s).")),
                     );
                 });
             });
@@ -522,7 +547,7 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
             }
             let has_sel = st.selected.is_some();
             ui.horizontal_top(|ui| {
-                let table_w = if has_sel { ui.available_width() - 280.0 } else { ui.available_width() };
+                let table_w = if has_sel { ui.available_width() - 278.0 - 2.0 * ui.spacing().item_spacing.x } else { ui.available_width() };
                 ui.vertical(|ui| {
                     ui.set_width(table_w);
                     w::card(ui, |ui| {
@@ -553,13 +578,13 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
                                 st.notice = None;
                             }
                         }
-                        ui.label(RichText::new(t.t("native.canvasPending")).size(11.0).color(pl.muted));
+                        ui.label(RichText::new(t.t("native.canvasPending")).size(12.0).color(pl.muted));
                         if p.network_sections.is_empty() {
                             ui.add_space(16.0);
                             ui.vertical_centered(|ui| ui.label(RichText::new(t.t("step8.noSections")).color(pl.muted)));
                             ui.add_space(16.0);
                         } else {
-                            ui.label(RichText::new(t.t("step8.overrideHint")).size(11.0).color(pl.muted));
+                            ui.label(RichText::new(t.t("step8.overrideHint")).size(12.0).color(pl.muted));
                             ui.add_space(4.0);
                             results_table(ui, t, p, Some(st));
                         }
@@ -575,122 +600,120 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
             });
             if st.error.is_none() {
                 ui.add_space(10.0);
-                crate::check_ui::card(ui, t, p, r);
+                let card = ui.scope(|ui| crate::check_ui::card(ui, t, p, r)).response;
+                if std::mem::take(&mut st.scroll_to_check) {
+                    card.scroll_to_me(Some(egui::Align::TOP));
+                }
             }
         }
     }
 }
 
 pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net: &mut NetworkUi) -> Option<u32> {
-    let pl = pal(ui);
+    let mut go = None;
     w::centered(ui, 960.0, |ui| {
         w::step_header(ui, t.t("step9.title"), t.t("step9.subtitle"));
-        let secs = &p.network_sections;
-        let total_len: f64 = secs.iter().map(|s| s.length).sum();
-        let critical = hidro_core::check::check_network(p, r).critical.filter(|_| net.error.is_none());
-        w::card(ui, |ui| {
-            ui.columns(4, |c| {
-                w::metric_centered(&mut c[0], t.t("step9.maxHourlyFlow"), r.water_demand.q_s_or_max, "m³/h", 3);
-                w::metric_centered(&mut c[1], t.t("step9.reservoirVolume"), r.reservoir.v_total, "m³", 3);
-                w::metric_centered(&mut c[2], t.t("step9.totalNetworkLength"), total_len, "m", 1);
-                w::metric_centered(&mut c[3], t.t("step9.sectionsCount"), secs.len() as f64, "", 0);
-            });
-            ui.add_space(14.0);
-            ui.columns(4, |c| {
-                w::metric_centered(&mut c[0], t.t("step9.totalNetworkLoss"), critical.map(|c| c.head_loss), "m", 2);
-                w::metric_centered(&mut c[1], t.t("step9.qZiMax"), r.water_demand.q_s_zi_max, "m³/zi", 3);
-                w::metric_centered(&mut c[2], t.t("step9.qOrMaxLs"), r.water_demand.q_s_or_max_ls, "l/s", 3);
-            });
-        });
-        ui.add_space(12.0);
-
-        if secs.is_empty() {
-            // Fără tronsoane: arătăm ce va conține pagina (blocat), ca utilizatorul să știe ce poate face aici.
-            let mut go = None;
-            egui::Frame::new().fill(pl.accent_soft).corner_radius(egui::CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(t.t("native.noSections")).color(pl.ink));
-                        ui.label(RichText::new(t.t("native.noSectionsHint")).size(12.5).color(pl.muted));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if w::primary_button(ui, t.t("native.goToStep8")).clicked() {
-                            go = Some(8);
-                        }
-                    });
-                });
-            });
-            ui.add_space(10.0);
-            let placeholder = |ui: &mut Ui, title: String, height: f32| {
-                w::card(ui, |ui| {
-                    ui.label(RichText::new(title).color(pl.muted));
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
-                    ui.painter().rect_stroke(rect, egui::CornerRadius::same(8), Stroke::new(1.0, pl.border), egui::StrokeKind::Inside);
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, t.t("exp.afterSections"), egui::FontId::proportional(12.5), pl.muted);
-                });
-            };
-            ui.columns(2, |c| {
-                placeholder(&mut c[0], t.t("step9.chartFlows").to_string(), 150.0);
-                placeholder(&mut c[1], t.t("step9.chartHeadloss").to_string(), 150.0);
-            });
-            ui.add_space(10.0);
-            placeholder(ui, t.t("step9.chartVelocity").to_string(), 120.0);
-            ui.add_space(10.0);
-            placeholder(ui, t.t("step8.hydraulicResults").to_string(), 90.0);
-            ui.add_space(10.0);
+        let tabs = [ResultsTab::Summary, ResultsTab::Network, ResultsTab::Cost, ResultsTab::Export];
+        let current = tabs.iter().position(|x| *x == net.results_tab).unwrap_or(0);
+        if let Some(i) = w::tabs(ui, &[t.t("step9.tabSummary"), t.t("step9.tabNetwork"), t.t("step9.tabCost"), t.t("step9.tabExport")], current) {
+            net.results_tab = tabs[i];
+        }
+        ui.add_space(8.0);
+        if net.results_tab == ResultsTab::Summary {
+            summary_metrics(ui, t, p, r, net.error.is_none());
+            ui.add_space(12.0);
+        }
+        if net.results_tab == ResultsTab::Export {
             export_panel(ui, t, p, net);
-            return go;
+        } else if p.network_sections.is_empty() {
+            if w::guide_banner(ui, t.t("native.noSections"), t.t("native.noSectionsHint"), t.t("native.goToStep8")) {
+                go = Some(8);
+            }
+        } else {
+            match net.results_tab {
+                ResultsTab::Network => network_results(ui, t, p, r),
+                ResultsTab::Cost => {
+                    crate::estimate::cost_card(ui, t, p, r);
+                    ui.add_space(10.0);
+                    crate::estimate::variants_card(ui, t, p, r, &mut net.variant_name);
+                }
+                _ => match &net.error {
+                    Some(e) => w::alert(ui, &error_text(t, e), true),
+                    None => crate::check_ui::card(ui, t, p, r),
+                },
+            }
         }
+    });
+    go
+}
 
-        match &net.error {
-            Some(e) => w::alert(ui, &error_text(t, e), true),
-            None => crate::check_ui::card(ui, t, p, r),
+/// Indicatorii principali ai proiectului; „-” pentru ce nu se poate calcula încă.
+fn summary_metrics(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, network_ok: bool) {
+    let check = (network_ok && !p.network_sections.is_empty()).then(|| hidro_core::check::check_network(p, r));
+    let shown = hidro_core::progress::display_results(p, r);
+    let n = p.network_sections.len();
+    let rows = [
+        [
+            ("step9.qZiMax", Some(shown.water_demand.q_s_zi_max), "m³/zi", 1),
+            ("step9.maxHourlyFlow", Some(shown.water_demand.q_s_or_max_ls), "l/s", 2),
+            ("step9.designFlow", Some(shown.design_flows.q_dim_network / 3.6), "l/s", 2),
+            ("step9.reservoirVolume", Some(shown.reservoir.v_total), "m³", 1),
+        ],
+        [
+            ("step9.sectionsCount", (n > 0).then_some(n as f64), "", 0),
+            ("step9.totalNetworkLength", (n > 0).then(|| p.total_network_length()), "m", 1),
+            ("step9.totalNetworkLoss", check.as_ref().and_then(|c| c.critical.as_ref()).map(|c| c.head_loss), "m", 2),
+            ("step9.minPressure", check.as_ref().and_then(|c| c.min_pressure()), "mH₂O", 2),
+        ],
+    ];
+    w::card(ui, |ui| {
+        for (i, row) in rows.into_iter().enumerate() {
+            if i > 0 {
+                ui.add_space(14.0);
+            }
+            ui.columns(4, |c| {
+                for (k, (key, value, unit, dec)) in row.into_iter().enumerate() {
+                    w::metric_centered(&mut c[k], t.t(key), value.filter(|v| v.is_finite()), unit, dec);
+                }
+            });
         }
-        ui.add_space(10.0);
-        let labels: Vec<String> = secs.iter().map(|s| s.name.clone()).collect();
-        ui.columns(2, |c| {
-            w::card(&mut c[0], |ui| {
-                ui.label(RichText::new(t.t("step9.chartFlows")).strong());
-                charts::bars(ui, &labels, &[(secs.iter().map(|s| s.q_c).collect(), charts::CYAN, "Qc".into())], "l/s", 230.0);
-            });
-            w::card(&mut c[1], |ui| {
-                ui.label(RichText::new(t.t("step9.chartHeadloss")).strong());
-                charts::bars(
-                    ui,
-                    &labels,
-                    &[
-                        (secs.iter().map(|s| s.h_lin).collect(), charts::CYAN, t.t("charts.linearLosses").to_string()),
-                        (secs.iter().map(|s| s.h_loc).collect(), charts::AMBER, t.t("charts.localLosses").to_string()),
-                    ],
-                    "m",
-                    230.0,
-                );
-            });
+    });
+}
+
+/// Graficele, tabelul hidraulic și profilul longitudinal.
+fn network_results(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
+    let pl = pal(ui);
+    let secs = &p.network_sections;
+    let labels: Vec<String> = secs.iter().map(|s| s.name.clone()).collect();
+    ui.columns(2, |c| {
+        w::card(&mut c[0], |ui| {
+            ui.label(RichText::new(t.t("step9.chartFlows")).strong());
+            charts::bars(ui, &labels, &[(secs.iter().map(|s| s.q_c).collect(), charts::CYAN, "Qc".into())], "l/s", 230.0);
         });
-        ui.add_space(10.0);
-        w::card(ui, |ui| {
-            ui.label(RichText::new(t.t("step9.chartVelocity")).strong());
-            ui.label(RichText::new(t.t("step9.velocityLegend")).size(11.0).color(pl.muted));
-            let pts: Vec<(String, f64, f64)> = secs.iter().filter(|s| s.d_std_int > 0.0).map(|s| (s.name.clone(), s.d_std_int, s.v_real)).collect();
-            charts::velocity_scatter(ui, &pts, 240.0);
+        w::card(&mut c[1], |ui| {
+            ui.label(RichText::new(t.t("step9.chartHeadloss")).strong());
+            let series = [
+                (secs.iter().map(|s| s.h_lin).collect(), charts::CYAN, t.t("charts.linearLosses").to_string()),
+                (secs.iter().map(|s| s.h_loc).collect(), charts::AMBER, t.t("charts.localLosses").to_string()),
+            ];
+            charts::bars(ui, &labels, &series, "m", 230.0);
         });
-        ui.add_space(10.0);
-        w::card(ui, |ui| {
-            ui.label(RichText::new(t.t("step8.hydraulicResults")).strong());
-            ui.add_space(4.0);
-            results_table(ui, t, p, None);
-        });
-        ui.add_space(10.0);
-        crate::estimate::profile_card(ui, t, p);
-        ui.add_space(10.0);
-        crate::estimate::cost_card(ui, t, p, r);
-        ui.add_space(10.0);
-        crate::estimate::variants_card(ui, t, p, r, &mut net.variant_name);
-        ui.add_space(10.0);
-        export_panel(ui, t, p, net);
-        None
-    })
+    });
+    ui.add_space(10.0);
+    w::card(ui, |ui| {
+        ui.label(RichText::new(t.t("step9.chartVelocity")).strong());
+        ui.label(RichText::new(t.t("step9.velocityLegend")).size(12.0).color(pl.muted));
+        let pts: Vec<(String, f64, f64)> = secs.iter().filter(|s| s.d_std_int > 0.0).map(|s| (s.name.clone(), s.d_std_int, s.v_real)).collect();
+        charts::velocity_scatter(ui, &pts, 240.0);
+    });
+    ui.add_space(10.0);
+    w::card(ui, |ui| {
+        ui.label(RichText::new(t.t("step8.hydraulicResults")).strong());
+        ui.add_space(4.0);
+        results_table(ui, t, p, None);
+    });
+    ui.add_space(10.0);
+    crate::estimate::profile_card(ui, t, p, r);
 }
 
 /// Panoul de export (pasul 9): secțiuni, bifare pentru export multiplu, rânduri blocate

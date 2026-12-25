@@ -59,7 +59,7 @@ pub fn card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) {
     let c = check_network(p, r);
     w::card(ui, |ui| {
         ui.label(RichText::new(t.t("check.title")).strong());
-        ui.label(RichText::new(t.t("check.hint")).size(11.0).color(pl.muted));
+        ui.label(RichText::new(t.t("check.hint")).size(12.0).color(pl.muted));
         ui.add_space(6.0);
         for (text, danger) in messages(t, &c) {
             w::alert(ui, &text, danger);
@@ -78,13 +78,51 @@ pub fn card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) {
     });
 }
 
+/// Rezumatul verificării, lângă desen; întoarce `true` la click (cererea de detalii).
+/// `error` = calculul rețelei nu a reușit.
+pub fn summary(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, error: Option<String>) -> bool {
+    let pl = pal(ui);
+    let mut list: Vec<(String, bool)> = match error {
+        Some(e) => vec![(e, true)],
+        None => messages(t, &check_network(p, r)),
+    };
+    if hidro_core::schema::table_is_stale(&p.network_schema, &p.network_sections, crate::canvas::scale_ratio(p)) {
+        list.insert(0, (t.t("check.tableStale").to_string(), false));
+    }
+    let (text, fg, bg) = match list.len() {
+        0 => (t.t("check.summaryOk").to_string(), pl.accent, pl.accent_soft),
+        n => {
+            let text = if n == 1 { t.t("check.summaryOne").to_string() } else { t.tf("check.summaryMany", &[("n", &n.to_string())]) };
+            let (fg, bg) = if list.iter().any(|(_, danger)| *danger) { (pl.danger, pl.danger_soft) } else { (pl.warning, pl.warning_soft) };
+            (text, fg, bg)
+        }
+    };
+    let button = egui::Button::new(RichText::new(text).size(13.0).color(fg)).fill(bg).stroke(egui::Stroke::new(1.0, fg));
+    let resp = ui.add(button).on_hover_ui(|ui| {
+        ui.set_max_width(420.0);
+        for (m, _) in &list {
+            ui.add(egui::Label::new(RichText::new(format!("• {m}")).size(12.5)).wrap());
+        }
+        ui.label(RichText::new(t.t("check.summaryTip")).size(12.0).color(pl.muted));
+    });
+    resp.clicked()
+}
+
+/// Id-urile tronsoanelor de arătat cu roșu pe desen: presiune prea mică, viteză sau diametru
+/// nepotrivit, nelegate la rezervor.
+pub fn problem_sections(p: &ProjectData, r: &ProjectResults) -> std::collections::HashSet<String> {
+    let c = check_network(p, r);
+    let bad = p.network_sections.iter().zip(&c.nodes).filter(|(s, n)| s.needs_attention() || n.ok() == Some(false) || c.unconnected.contains(&s.name));
+    bad.map(|(s, _)| s.id.clone()).collect()
+}
+
 fn table(ui: &mut Ui, t: &I18n, c: &NetworkCheck) {
     let pl = pal(ui);
     let id = ui.scope_id().with("pressures");
     egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new(id).striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
             for k in ["colSection", "colCotaDownVal", "colHPiezDown", "colPressureDown", "colPressureDownBar", "colHnec", "colVerification"] {
-                let label = ui.label(RichText::new(t.t(&format!("step8.{k}"))).size(11.0).strong().color(pl.muted));
+                let label = ui.label(RichText::new(t.t(&format!("step8.{k}"))).size(12.0).strong().color(pl.muted));
                 if k != "colSection" {
                     label.on_hover_text(t.t(&format!("step8.{k}Tip")));
                 }

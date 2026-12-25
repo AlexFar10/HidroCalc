@@ -104,7 +104,7 @@ pub(super) fn draw_element(painter: &egui::Painter, cl: Colors, el: &SchemaEleme
             let color = if sel {
                 cl.selected
             } else if el.kind == SchemaKind::Rezervor {
-                cl.red
+                cl.rezervor
             } else {
                 cl.tronson
             };
@@ -121,7 +121,7 @@ pub(super) fn draw_element(painter: &egui::Painter, cl: Colors, el: &SchemaEleme
         }
         SchemaKind::Hidrant | SchemaKind::CaminGrav | SchemaKind::CaminAer => {
             let base = match el.kind {
-                SchemaKind::Hidrant => cl.red,
+                SchemaKind::Hidrant => cl.hidrant,
                 SchemaKind::CaminGrav => cl.camin_g,
                 _ => cl.camin_a,
             };
@@ -218,7 +218,6 @@ pub(super) fn draw_tronson(
         let name_pos = sp(wmid + perp * step + off);
         let dim_pos = sp(wmid - perp * step + off);
         let shown = el.override_length.unwrap_or(el.path_length() * mpp);
-        let name_color = if selected { cl.selected } else { parse_color(el.color.as_deref(), cl).unwrap_or(cl.tr_label) };
         // Textul e orizontal: pe tronsoane verticale îl aliniem dinspre linie spre exterior.
         let side = |v: f32| {
             if perp.x.abs() > 0.7 {
@@ -231,7 +230,7 @@ pub(super) fn draw_tronson(
                 Align2::CENTER_CENTER
             }
         };
-        painter.text(name_pos, side(perp.x), label, FontId::proportional(13.0 * sc), name_color);
+        painter.text(name_pos, side(perp.x), label, FontId::proportional(13.0 * sc), color);
         painter.text(dim_pos, side(-perp.x), format_dist(shown), FontId::proportional(12.0 * sc), if selected { cl.selected } else { cl.tronson });
         if let Some(q) = q.filter(|q| *q > 0.0) {
             // Pe tronsoanele aproape verticale, Q stă sub nume (textul e orizontal).
@@ -245,7 +244,7 @@ pub(super) fn draw_tronson(
             } else {
                 Align2::CENTER_CENTER
             };
-            painter.text(q_pos, align, format!("Q={q:.2} l/s"), FontId::proportional(11.0 * sc), cl.q);
+            painter.text(q_pos, align, format!("Q={} l/s", w::fmt(q, 2)), FontId::proportional(11.0 * sc), cl.q);
         }
     }
     let _ = zoom;

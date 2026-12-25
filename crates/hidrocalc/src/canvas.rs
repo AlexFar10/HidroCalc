@@ -40,8 +40,10 @@ const fn rgb(c: u32) -> Color32 {
 struct Colors {
     bg: Color32,
     tronson: Color32,
-    tr_label: Color32,
+    /// Doar pentru probleme (viteză, diametru, presiune, legătură).
     red: Color32,
+    rezervor: Color32,
+    hidrant: Color32,
     camin_g: Color32,
     camin_a: Color32,
     selected: Color32,
@@ -59,8 +61,9 @@ impl Colors {
         Self {
             bg: c(0xFAFBFD, 0x10161D),
             tronson: c(0x1A1A1A, 0xD9DEE6),
-            tr_label: c(0xDC2626, 0xE58B87),
-            red: c(0xDC2626, 0xE58B87),
+            red: c(0xDC2626, 0xF08A85),
+            rezervor: c(0x0369A1, 0x7CC4E8),
+            hidrant: c(0x7C3AED, 0xB79CF5),
             camin_g: c(0x1D4ED8, 0x6EA0E8),
             camin_a: c(0x3B82F6, 0x8DB6F0),
             selected: c(0xF59E0B, 0xF2B84B),
@@ -196,6 +199,8 @@ enum Drag {
 }
 
 pub struct CanvasUi {
+    /// Id-urile tronsoanelor de calcul cu probleme, desenate cu roșu.
+    pub problems: std::collections::HashSet<String>,
     zoom: f32,
     pan: Vec2,
     pub tool: Tool,
@@ -251,6 +256,7 @@ pub struct CanvasUi {
 impl Default for CanvasUi {
     fn default() -> Self {
         Self {
+            problems: Default::default(),
             zoom: 1.0,
             pan: Vec2::new(60.0, 220.0),
             tool: Tool::Select,
@@ -785,7 +791,7 @@ impl CanvasUi {
         let has_sel = self.selected.is_some();
         resp.context_menu(|ui| {
             let can_paste = !self.clipboard.is_empty();
-            let item = |ui: &mut Ui, key: &str, enabled: bool| ui.add_enabled(enabled, egui::Button::new(t.t(key)).min_size(Vec2::new(150.0, 0.0))).clicked();
+            let item = |ui: &mut Ui, key: &str, enabled: bool| ui.add_enabled(enabled, egui::Button::new(w::keys_text(ui.ctx(), t.t(key))).min_size(Vec2::new(150.0, 0.0))).clicked();
             if item(ui, "canvas.menu.copy", has_sel) {
                 self.copy_selection(p);
                 ui.close();
@@ -902,11 +908,11 @@ impl CanvasUi {
         w::section_title(ui, t.t("native.viewTools"));
         ui.columns(4, |c| {
             let can_undo = !self.undo.is_empty();
-            if c[0].add_enabled_ui(can_undo, |ui| w::tool_button_w(ui, "↶", false)).inner.on_hover_text(t.t("canvas.undoTitle")).clicked() {
+            if c[0].add_enabled_ui(can_undo, |ui| w::tool_button_w(ui, "↶", false)).inner.on_hover_text(w::keys_text(c[0].ctx(), t.t("canvas.undoTitle"))).clicked() {
                 self.undo_once(p);
             }
             let can_redo = !self.redo.is_empty();
-            if c[1].add_enabled_ui(can_redo, |ui| w::tool_button_w(ui, "↷", false)).inner.on_hover_text(t.t("canvas.redoTitle")).clicked() {
+            if c[1].add_enabled_ui(can_redo, |ui| w::tool_button_w(ui, "↷", false)).inner.on_hover_text(w::keys_text(c[1].ctx(), t.t("canvas.redoTitle"))).clicked() {
                 self.redo_once(p);
             }
             if w::tool_button_w(&mut c[2], "−", false).on_hover_text(t.t("canvas.zoomOut")).clicked() {
@@ -921,15 +927,16 @@ impl CanvasUi {
         }
 
         ui.add_space(10.0);
-        w::section_title(ui, t.t("native.mapButton"));
-        // Harta e mereu disponibilă: setările ei apar direct sub titlu.
+        w::fold(ui, "fold_scale", t.t("native.scaleGrid"), true, |ui| self.scale_section(ui, t, p));
+        ui.add_space(4.0);
+        // Harta: deschisă de la început doar dacă proiectul are deja una.
         if !self.map.open {
             self.map.open_for(p);
         }
-        self.map.panel(ui, t, p);
+        w::fold(ui, "fold_map", t.t("native.mapButton"), crate::map_ui::anchor(p).is_some(), |ui| self.map.panel(ui, t, p));
+    }
 
-        ui.add_space(10.0);
-        w::section_title(ui, t.t("native.scaleGrid"));
+    fn scale_section(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
         let sr = scale_ratio(p);
         let opts: Vec<(String, String)> = SCALE_PRESETS.iter().map(|r| (format!("{r}"), format!("1:{r}"))).collect();
         let mut cur = format!("{sr}");
@@ -979,7 +986,7 @@ impl CanvasUi {
                 self.leave_sub();
             }
             ui.label(RichText::new(format!("›  {label}")).strong().color(cl.sub_text));
-            ui.label(RichText::new(t.t("canvas.subsistemHint")).size(11.0).color(pl.muted));
+            ui.label(RichText::new(t.t("canvas.subsistemHint")).size(12.0).color(pl.muted));
         });
     }
 
@@ -1368,8 +1375,8 @@ impl CanvasUi {
             let sel = self.is_selected(&el.id);
             let section = schema::section_for(el, &p.network_sections);
             let q = section.map(|s| s.q_c);
-            // Fără diametru sau cu viteza în afara intervalului recomandat: tronsonul se colorează în roșu.
-            let warn = el.kind == SchemaKind::Tronson && section.is_some_and(|s| s.needs_attention());
+            // Tronsoanele cu probleme se colorează în roșu.
+            let warn = el.kind == SchemaKind::Tronson && section.is_some_and(|s| self.problems.contains(&s.id));
             draw_element(&painter, cl, el, sel, q, warn, sp, sc, vs, z, mpp);
         }
 
@@ -1505,14 +1512,14 @@ impl CanvasUi {
             ui.add_space(6.0);
             w::soft_box(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(t.t("step8.selected")).size(11.0).strong().color(pl.muted));
+                    ui.label(RichText::new(t.t("step8.selected")).size(12.0).strong().color(pl.muted));
                     if el.kind == SchemaKind::Text {
                         let lbl = ui.label(RichText::new("Text").size(12.0).color(pl.muted)).id;
                         let txt = el.text.get_or_insert_with(String::new);
                         ui.add(egui::TextEdit::singleline(txt).desired_width(220.0)).labelled_by(lbl);
                         let mut fs = el.font_size.unwrap_or(12.0);
                         let lbl = ui.label(RichText::new(t.t("canvas.fontSize")).size(12.0).color(pl.muted)).id;
-                        if ui.add(egui::DragValue::new(&mut fs).range(6.0..=96.0)).labelled_by(lbl).changed() {
+                        if ui.add(egui::DragValue::new(&mut fs).range(6.0..=96.0).custom_parser(w::parse_decimal)).labelled_by(lbl).changed() {
                             el.font_size = Some(fs);
                         }
                     } else {
@@ -1527,7 +1534,7 @@ impl CanvasUi {
                         ui.label(RichText::new(format!("{} {}", t.t("native.drawnLength"), format_dist(drawn))).size(12.0).color(pl.muted));
                         let lbl = ui.label(RichText::new(t.t("native.overrideLength")).size(12.0).color(pl.muted)).id;
                         let mut ov = el.override_length.unwrap_or(0.0);
-                        if ui.add(egui::DragValue::new(&mut ov).range(0.0..=1.0e6).speed(0.5).suffix(" m")).labelled_by(lbl).changed() {
+                        if ui.add(egui::DragValue::new(&mut ov).range(0.0..=1.0e6).custom_parser(w::parse_decimal).speed(0.5).suffix(" m")).labelled_by(lbl).changed() {
                             el.override_length = (ov > 0.0).then_some(ov);
                         }
                     }
@@ -1607,7 +1614,7 @@ fn ports_editor(ui: &mut Ui, t: &I18n, el: &mut SchemaElement) {
                 });
             }
             if !any {
-                ui.label(RichText::new(t.t(empty)).size(11.0).italics());
+                ui.label(RichText::new(t.t(empty)).size(12.0).italics());
             }
         }
         if let Some(i) = remove {

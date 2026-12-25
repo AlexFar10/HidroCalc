@@ -191,7 +191,7 @@ pub fn draw_topo(painter: &egui::Painter, view: View, a: &MapAnchor, rot: f64, p
         painter.line_segment([s + Vec2::new(-r, -r), s + Vec2::new(r, r)], st);
         painter.line_segment([s + Vec2::new(-r, r), s + Vec2::new(r, -r)], st);
         if view.zoom > 0.4 {
-            let label = format!("{:.2}", p.z);
+            let label = w::fmt(p.z, 2);
             let pos = s + Vec2::new(r * 1.3, -r * 0.3);
             for d in [Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0)] {
                 painter.text(pos + d, Align2::LEFT_BOTTOM, &label, FontId::proportional(10.0), Color32::WHITE);
@@ -306,14 +306,10 @@ impl MapWindow {
         ui.add_space(6.0);
         self.anchor_section(ui, t, p, center);
         if anchor(p).is_some() {
-            ui.add_space(10.0);
-            ui.separator();
+            ui.add_space(8.0);
+            w::fold(ui, "fold_map_view", t.t("native.mapDisplay"), true, |ui| self.display_section(ui, t, p, live));
             ui.add_space(4.0);
-            self.display_section(ui, t, p, live);
-            ui.add_space(10.0);
-            ui.separator();
-            ui.add_space(4.0);
-            self.topo_section(ui, t, p);
+            w::fold(ui, "fold_topo", t.t("topo.title"), !topo_points(p).is_empty(), |ui| self.topo_section(ui, t, p));
         }
         ui.add_space(8.0);
     }
@@ -446,7 +442,7 @@ impl MapWindow {
         if ui.checkbox(&mut auto, RichText::new(t.t("terrain.autoToggle")).size(12.5)).changed() {
             set(p, "autoTerrainCota", json!(auto));
         }
-        ui.add(egui::Label::new(RichText::new(t.t("terrain.attribution")).size(11.0).color(pl.muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(t.t("terrain.attribution")).size(12.0).color(pl.muted)).wrap());
         ui.add_space(8.0);
         let mut depth = hidro_core::export::pipe_depth(p);
         if w::num_field(ui, t.t("native.pipeDepth"), &mut depth, Some("m"), None) {
@@ -457,8 +453,7 @@ impl MapWindow {
     fn topo_section(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
         let pl = pal(ui);
         let n_pts = topo_points(p).len();
-        w::section_title(ui, t.t("topo.title"));
-        ui.add(egui::Label::new(RichText::new(t.t("topo.formats")).size(11.0).color(pl.muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(t.t("topo.formats")).size(12.0).color(pl.muted)).wrap());
         ui.label(RichText::new(t.tf("native.topoCount", &[("n", &n_pts.to_string())])).size(12.0).color(pl.muted));
         ui.add_space(6.0);
         let crs_opts = [(Crs::Auto, "topo.crsAuto"), (Crs::Stereo70, "topo.crsStereo70"), (Crs::Stereo70En, "topo.crsStereo70en"), (Crs::Wgs84, "topo.crsWgs84")];
@@ -537,17 +532,17 @@ pub fn info_bar(ui: &mut Ui, t: &I18n, p: &ProjectData) {
         if let Some(info) = p.network_canvas_settings.get("mapLocationInfo") {
             for (k, key) in [("locality", "step8.localityLabel"), ("county", "step8.countyLabel")] {
                 if let Some(v) = info.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                    ui.label(RichText::new(format!("{}:", t.t(key))).size(11.5).color(pl.muted));
-                    ui.label(RichText::new(v).size(11.5).strong());
+                    ui.label(RichText::new(format!("{}:", t.t(key))).size(12.0).color(pl.muted));
+                    ui.label(RichText::new(v).size(12.0).strong());
                 }
             }
             if let Some(c) = info.get("country").and_then(Value::as_str) {
-                ui.label(RichText::new(c).size(11.5).color(pl.muted));
+                ui.label(RichText::new(c).size(12.0).color(pl.muted));
             }
         } else {
-            ui.label(RichText::new(t.t("step8.loadingLocation")).size(11.5).italics().color(pl.muted));
+            ui.label(RichText::new(t.t("step8.loadingLocation")).size(12.0).italics().color(pl.muted));
         }
-        ui.label(RichText::new(format!("{:.6}°N  {:.6}°E", a.lat, a.lng)).monospace().size(11.0).color(pl.muted));
+        ui.label(RichText::new(format!("{:.6}°N  {:.6}°E", a.lat, a.lng)).monospace().size(12.0).color(pl.muted));
     });
 }
 

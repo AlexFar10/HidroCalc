@@ -10,6 +10,15 @@
 - Formula laminară se aplică până la Re = 2300 (înainte 4000).
 - „Pierderi totale rețea” (suma tuturor ramurilor) a devenit pierderea pe traseul critic.
 
+**Interfață**
+- Pașii arată starea lor: completat, de verificat sau necompletat; în ferestre înguste rămân doar cercurile.
+- Rezumatul verificării stă lângă desen, iar roșul înseamnă doar problemă.
+- Rezultatele sunt pe taburi: Sumar, Rețea, Deviz și variante, Export. Profilul longitudinal urmează traseul critic.
+- Bara laterală din pasul Rețea are secțiuni pliabile.
+- Denumiri întregi lângă simboluri, virgulă zecimală în română, mai puține zecimale (precizia completă e în formule).
+- Proiectele fără consumatori arată „-” și îndrumare, nu cifre care par reale.
+- Contur mai vizibil la câmpuri, text de minimum 12 px, etichete de grafic care nu se mai taie.
+
 **Hartă și desen**
 - La scări de 1:500 și mai mari, harta avea altă scară decât desenul (100 m pe desen = 157 m pe hartă la 1:500). **Verificați lungimile și cotele proiectelor desenate peste hartă la aceste scări.**
 - Schimbarea scării cu harta ancorată redimensionează desenul: conductele rămân pe străzile lor, cu aceleași lungimi.

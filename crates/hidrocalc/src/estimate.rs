@@ -39,7 +39,7 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
     let mut changed = false;
     w::card(ui, |ui| {
         ui.label(RichText::new(t.t("estimate.title")).strong());
-        ui.label(RichText::new(t.t("estimate.hint")).size(11.0).color(pl.muted));
+        ui.label(RichText::new(t.t("estimate.hint")).size(12.0).color(pl.muted));
         ui.add_space(4.0);
         if q.items.is_empty() {
             ui.label(RichText::new(t.t("estimate.empty")).color(pl.muted));
@@ -48,7 +48,7 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
         let mut total = 0.0;
         egui::Grid::new("estimate_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
             for h in ["estimate.item", "estimate.um", "estimate.qty", "estimate.unitPrice", "estimate.value"] {
-                ui.label(RichText::new(t.t(h)).size(11.5).strong().color(pl.muted));
+                ui.label(RichText::new(t.t(h)).size(12.0).strong().color(pl.muted));
             }
             ui.end_row();
             for it in &q.items {
@@ -56,7 +56,11 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
                 ui.label(RichText::new(&it.denumire).size(12.5));
                 ui.label(RichText::new(&it.um).size(12.0).color(pl.muted));
                 ui.label(RichText::new(fmt(it.cantitate, 2)).monospace());
-                if ui.add(egui::DragValue::new(&mut price).speed(1.0).range(0.0..=1.0e9).min_decimals(0).max_decimals(2)).on_hover_text(t.t("estimate.priceTip")).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut price).speed(1.0).range(0.0..=1.0e9).min_decimals(0).max_decimals(2).custom_parser(w::parse_decimal))
+                    .on_hover_text(t.t("estimate.priceTip"))
+                    .changed()
+                {
                     pr.remove(&it.denumire);
                     pr.insert(it.key.clone(), json!(price));
                     changed = true;
@@ -99,7 +103,7 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
     let mut changed = false;
     w::card(ui, |ui| {
         ui.label(RichText::new(t.t("variants.title")).strong());
-        ui.label(RichText::new(t.t("variants.hint")).size(11.0).color(pl.muted));
+        ui.label(RichText::new(t.t("variants.hint")).size(12.0).color(pl.muted));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(name).hint_text(t.t("variants.nameHint")).desired_width(200.0));
@@ -119,7 +123,7 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
         let mut remove = None;
         egui::Grid::new("variants_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
             for h in ["variants.name", "variants.length", "variants.headloss", "variants.vRange", "variants.outOfRange", "variants.cost", ""] {
-                ui.label(RichText::new(if h.is_empty() { "" } else { t.t(h) }).size(11.5).strong().color(pl.muted));
+                ui.label(RichText::new(if h.is_empty() { "" } else { t.t(h) }).size(12.0).strong().color(pl.muted));
             }
             ui.end_row();
             let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
@@ -150,13 +154,15 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
     }
 }
 
-/// Profilul longitudinal: terenul și axul conductei, tronson după tronson (în ordinea tabelului).
-pub fn profile_card(ui: &mut Ui, t: &I18n, p: &ProjectData) {
+/// Profilul longitudinal al traseului critic: terenul și axul conductei, de la rezervor la
+/// nodul cel mai dezavantajat (ramurile paralele nu se pot înșira pe aceeași axă).
+pub fn profile_card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) {
     let pl = pal(ui);
     let depth = hidro_core::export::pipe_depth(p);
+    let Some(path) = hidro_core::check::check_network(p, r).critical else { return };
     let mut ground: Vec<(f64, f64)> = Vec::new();
     let mut x = 0.0;
-    for s in &p.network_sections {
+    for s in path.sections.iter().map(|&i| &p.network_sections[i]) {
         if let (Some(a), Some(b)) = (s.cota_up, s.cota_down) {
             ground.push((x, a));
             ground.push((x + s.length, b));
@@ -168,7 +174,7 @@ pub fn profile_card(ui: &mut Ui, t: &I18n, p: &ProjectData) {
     }
     w::card(ui, |ui| {
         ui.label(RichText::new(t.t("profile.title")).strong());
-        ui.label(RichText::new(t.tf("profile.hint", &[("d", &fmt(depth, 2))])).size(11.0).color(pl.muted));
+        ui.label(RichText::new(t.tf("profile.hint", &[("path", &path.names.join(" → ")), ("d", &fmt(depth, 2))])).size(12.0).color(pl.muted));
         crate::charts::profile(ui, &ground, depth, t.t("profile.ground"), t.t("profile.pipe"), 230.0);
     });
 }

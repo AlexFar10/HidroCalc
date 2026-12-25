@@ -10,6 +10,7 @@ use crate::widgets::{self, pal};
 use eframe::egui::{self, Align, CornerRadius, Layout, Margin, RichText, Stroke};
 use hidro_core::model::ProjectData;
 use hidro_core::pipeline::{self, ProjectResults};
+use hidro_core::progress::{display_results, step_states, StepState};
 use std::time::{Duration, Instant};
 
 /// Scurtături globale de tastatură (⌘ pe macOS, Ctrl în rest).
@@ -57,6 +58,8 @@ enum Act {
 const BAR_H: f32 = 56.0;
 /// Lățimea barei laterale.
 const SIDEBAR_W: f32 = 270.0;
+/// Locul rezervat în bara de sus pentru „Salvat / Se salvează…”.
+const SAVE_STATE_W: f32 = 100.0;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Intervalul minim dintre două comparări ale proiectului cu varianta salvată.
 const DIRTY_CHECK: Duration = Duration::from_millis(150);
@@ -398,6 +401,10 @@ impl HidroApp {
         let has_project = self.project.is_some();
         let step = self.project.as_ref().map_or(0, |p| p.current_step);
         let names = self.t.list("steps.names");
+        let states = match (&self.project, &self.results) {
+            (Some(p), Some(r)) => step_states(p, r, self.net_ui.error.is_none(), crate::canvas::scale_ratio(p)),
+            _ => [StepState::Empty; 9],
+        };
         let resp = egui::Panel::top("appbar").frame(egui::Frame::new().fill(p.panel).inner_margin(Margin::symmetric(16, 0))).show(ui, |ui| {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), BAR_H), Layout::left_to_right(Align::Center), |ui| {
                 ui.set_min_height(BAR_H);
@@ -474,22 +481,28 @@ impl HidroApp {
                         go = Some(step - 1);
                     }
                     ui.add_space(6.0);
-                    let steps_w = (ui.available_width() - 50.0).max(120.0);
-                    egui::ScrollArea::horizontal().id_salt("steps_bar").max_width(steps_w).auto_shrink([true, true]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
-                        ui,
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                ui.spacing_mut().button_padding = egui::vec2(9.0, 5.0);
-                                for (i, name) in names.iter().enumerate() {
-                                    let n = i as u32 + 1;
-                                    if widgets::tool_button(ui, name, n == step).clicked() {
-                                        go = Some(n);
-                                    }
-                                }
-                            });
-                        },
-                    );
+                    // Loc pentru săgeata următoare și pentru starea salvării, din dreapta. Dacă numele
+                    // nu încap, pașii inactivi rămân doar cu cercul lor.
+                    let steps_w = (ui.available_width() - 36.0 - SAVE_STATE_W).max(120.0);
+                    let compact = widgets::step_tabs_width(ui, names, 2.0) > steps_w;
+                    ui.scope(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (i, name) in names.iter().enumerate() {
+                            let n = i as u32 + 1;
+                            let state = states[i];
+                            let label = format!(
+                                "{n}. {name} · {}",
+                                self.t.t(match state {
+                                    StepState::Empty => "steps.empty",
+                                    StepState::Done => "steps.done",
+                                    StepState::Warning => "steps.warning",
+                                })
+                            );
+                            if widgets::step_tab(ui, i + 1, (!compact || n == step).then_some(*name), &label, state, n == step).clicked() {
+                                go = Some(n);
+                            }
+                        }
+                    });
                     ui.add_space(6.0);
                     if arrow(ui, "→", format!("{} ({})", self.t.t("nav.stepNext").trim_end_matches(" →"), shortcut_text(ui.ctx(), &SC_NEXT)), step < 9) {
                         go = Some(step + 1);
@@ -629,7 +642,8 @@ impl HidroApp {
                     (v(&["←", "↑", "→", "↓"]), t.t("help.planMove").to_string()),
                     (v(&["PageDown", "PageUp"]), t.t("help.planCycle").to_string()),
                     (v(&["V", "L", "P", "R", "S", "H", "G", "A", "U", "T", "M", "E"]), t.t("help.planTools").to_string()),
-                    (v(&["Shift", "Ctrl"]), t.t("help.planMulti").to_string()),
+                    (vec!["Shift".into(), widgets::keys_text(ctx, "Ctrl")], widgets::keys_text(ctx, t.t("help.planMulti"))),
+                    (vec![t.t("help.mouse").to_string()], t.t("help.planMouse").to_string()),
                     (vec![cmd("C"), cmd("X"), cmd("V")], t.t("help.planCopy").to_string()),
                     (vec![format!("{}+Shift+Z", ctx.format_modifiers(egui::Modifiers::COMMAND))], t.t("help.planRedo").to_string()),
                     (vec![cmd("G"), format!("{}+Shift+G", ctx.format_modifiers(egui::Modifiers::COMMAND))], t.t("help.planGroup").to_string()),
@@ -712,7 +726,7 @@ impl HidroApp {
                     ui.add_space(8.0);
                     ui.add(egui::Label::new(RichText::new(t.t("help.focusHint")).size(12.0).color(p.muted)).wrap());
                     ui.add_space(4.0);
-                    ui.label(RichText::new(format!("HidroCalc {}", env!("CARGO_PKG_VERSION"))).size(11.0).color(p.muted));
+                    ui.label(RichText::new(format!("HidroCalc {}", env!("CARGO_PKG_VERSION"))).size(12.0).color(p.muted));
                 });
             });
         if s != self.settings {
@@ -770,7 +784,7 @@ impl HidroApp {
                         widgets::alert(ui, &format!("{}: {e}", self.t.t("app.dbError")), true);
                         ui.add_space(8.0);
                     }
-                    ui.label(RichText::new(self.t.t("home.myProjects").to_uppercase()).size(11.5).strong().color(p.muted));
+                    ui.label(RichText::new(self.t.t("home.myProjects").to_uppercase()).size(12.0).strong().color(p.muted));
                     ui.add_space(8.0);
 
                     if self.projects.is_empty() {
@@ -850,7 +864,7 @@ impl HidroApp {
         let Some(project) = &mut self.project else { return };
         let mut act: Option<Act> = None;
         ui.add_space(22.0);
-        ui.label(RichText::new(self.t.t("nav.menuProject").to_uppercase()).size(11.5).strong().color(p.muted));
+        ui.label(RichText::new(self.t.t("nav.menuProject").to_uppercase()).size(12.0).strong().color(p.muted));
         ui.add_space(2.0);
         let title = if project.general.name.is_empty() { self.t.t("common.newProject") } else { project.general.name.as_str() };
         ui.add(egui::Label::new(RichText::new(title).size(15.0).color(p.ink)).wrap());
@@ -893,7 +907,7 @@ impl HidroApp {
             });
         });
 
-        if let Some(r) = &self.results {
+        if let Some(r) = self.results.as_ref().map(|r| display_results(project, r)) {
             ui.add_space(10.0);
             ui.separator();
             ui.add_space(4.0);
@@ -901,16 +915,17 @@ impl HidroApp {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(label).size(12.5).color(p.ink2));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(widgets::unit_text(ui.ctx(), unit)).size(11.5).color(p.muted));
+                        ui.label(RichText::new(widgets::unit_text(ui.ctx(), unit)).size(12.0).color(p.muted));
                         ui.label(RichText::new(widgets::fmt(v, dec)).monospace().size(12.5));
                     });
                 });
             };
-            row(ui, self.t.t("sidebar.perspectiveInhabitants"), project.consumers.perspective_inhabitants, "loc.", 0);
-            row(ui, "Q_s or max", r.water_demand.q_s_or_max_ls, "l/s", 3);
-            row(ui, self.t.t("sidebar.fireReserveV"), r.hydrants.v_ri, "m³", 3);
-            row(ui, self.t.t("sidebar.vTotal"), r.reservoir.v_total, "m³", 3);
-            row(ui, "Q_dim", r.design_flows.q_dim_network, "m³/h", 3);
+            let inhabitants = project.consumers.perspective_inhabitants;
+            row(ui, self.t.t("sidebar.perspectiveInhabitants"), if inhabitants > 0.0 { inhabitants } else { f64::NAN }, "loc.", 0);
+            row(ui, self.t.t("sidebar.maxHourly"), r.water_demand.q_s_or_max_ls, "l/s", 2);
+            row(ui, self.t.t("sidebar.designFlow"), r.design_flows.q_dim_network / 3.6, "l/s", 2);
+            row(ui, self.t.t("sidebar.fireReserveV"), r.hydrants.v_ri, "m³", 1);
+            row(ui, self.t.t("sidebar.vTotal"), r.reservoir.v_total, "m³", 1);
         }
 
         if project.current_step == 8 && !self.net_ui.show_3d {
@@ -970,13 +985,15 @@ impl HidroApp {
                 ui.add_space(8.0);
             }
             if step == 8 && self.project.is_some() {
-                network_ui::step8_bar(ui, &self.t, &mut self.net_ui);
+                if let (Some(p), Some(r)) = (&self.project, &self.results) {
+                    network_ui::step8_bar(ui, &self.t, p, r, &mut self.net_ui);
+                }
             }
             // Dacă un ecran e mai lat decât fereastra, conținutul se derulează orizontal (bară vizibilă),
             // în loc să iasă din fereastră.
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             // Loc pentru bara verticală, altfel marginea dreaptă a cardurilor rămâne sub ea.
-            let viewport_w = ui.available_width() - ui.spacing().scroll.allocated_width();
+            let viewport_w = ui.available_width() - ui.spacing().scroll.allocated_width() - 2.0;
             egui::ScrollArea::both().id_salt(("step", step)).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(viewport_w);
                 let (Some(project), Some(results)) = (&mut self.project, &self.results) else { return };
@@ -1177,6 +1194,7 @@ impl eframe::App for HidroApp {
         if ctx0.input(|i| i.viewport().close_requested()) && !self.can_leave() {
             ctx0.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
+        widgets::set_decimal_comma(self.t.lang == Lang::Ro);
         self.handle_shortcuts(&ctx0);
         let label = self.t.t("common.formulas");
         let invalid_msg = self.t.t("a11y.invalidNumber");

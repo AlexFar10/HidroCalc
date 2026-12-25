@@ -199,6 +199,7 @@ fn export_panel_snapshot() {
             .build_eframe(|cc| HidroApp::with_db(cc, Settings { dark, ..Default::default() }, Db::open(&db_path)));
         sample(h.state_mut());
         h.state_mut().project.as_mut().unwrap().current_step = 9;
+        h.state_mut().net_ui.results_tab = network_ui::ResultsTab::Export;
         h.state_mut().net_ui.export_sel.insert(ExportId::Json);
         h.state_mut().net_ui.export_sel.insert(ExportId::Glb);
         h.run_steps(4);
@@ -716,5 +717,56 @@ fn english_screens_have_no_romanian_leftovers() {
         }
         h.render().unwrap().save(out.join(format!("en-step{step}.png"))).unwrap();
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Taburile rezultatelor, bara de pași îngustă și îndrumarea din proiectele goale.
+#[test]
+fn results_tabs_narrow_bar_and_empty_project() {
+    use egui_kittest::kittest::Queryable;
+    let dir = std::env::temp_dir().join(format!("hidrocalc-tabs-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 1250.0)).wgpu().build_eframe(|cc| HidroApp::with_db(cc, Settings::default(), Db::open(&dir.join("t.db"))));
+    sample(h.state_mut());
+    h.state_mut().project.as_mut().unwrap().current_step = 9;
+    h.run_steps(3);
+    for tab in ["Rețea", "Deviz și variante", "Export", "Sumar"] {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, tab).click();
+        h.run_steps(3);
+        h.render().unwrap().save(out.join(format!("step9-tab-{}.png", tab.split(' ').next().unwrap().to_lowercase()))).unwrap();
+    }
+    // Click pe rezumatul de lângă desen duce la detaliile verificării.
+    h.state_mut().project.as_mut().unwrap().current_step = 8;
+    h.set_size(egui::vec2(1360.0, 880.0));
+    h.run_steps(3);
+    let before = h.get_by_label("Verificarea rețelei").rect().min.y;
+    h.get_by_label("⚠ 1 avertisment").click();
+    h.run_steps(20);
+    assert!(h.get_by_label("Verificarea rețelei").rect().min.y < before.min(880.0), "cardul de verificare trebuie adus în ecran");
+
+    // Fereastra minimă: săgeata, pașii și starea salvării nu se suprapun.
+    h.state_mut().project.as_mut().unwrap().current_step = 4;
+    h.set_size(egui::vec2(960.0, 640.0));
+    h.run_steps(4);
+    assert!(h.state_mut().flush());
+    h.run_steps(4);
+    h.render().unwrap().save(out.join("narrow-960.png")).unwrap();
+    let steps: Vec<egui::Rect> = I18n::new(Lang::Ro).list("steps.names").iter().enumerate().map(|(i, name)| h.get_by_label_contains(&format!("{}. {name} ·", i + 1)).rect()).collect();
+    let next = h.get_by_role_and_label(egui::accesskit::Role::Button, "→").rect();
+    let saved = h.get_by_label("✓ Salvat").rect();
+    assert!(steps.windows(2).all(|w| w[0].right() <= w[1].left()) && steps[8].right() <= next.left() && next.right() <= saved.left(), "{steps:?} {next:?} {saved:?}");
+
+    // Proiect gol: fără cifre care par reale, cu îndrumare spre pasul care lipsește.
+    h.state_mut().create_project();
+    h.state_mut().project.as_mut().unwrap().current_step = 3;
+    h.set_size(egui::vec2(1360.0, 880.0));
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("40,5").is_none());
+    h.render().unwrap().save(out.join("empty-step3.png")).unwrap();
+    h.get_by_label("Mergi la Consumatori →").click();
+    h.run_steps(3);
+    assert_eq!(h.state().project.as_ref().unwrap().current_step, 2);
     let _ = std::fs::remove_dir_all(dir);
 }

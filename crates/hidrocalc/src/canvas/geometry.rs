@@ -182,9 +182,9 @@ pub(super) fn next_label(kind: SchemaKind, level: &[SchemaElement]) -> Option<St
 
 pub(super) fn format_dist(m: f64) -> String {
     if m >= 1000.0 {
-        format!("{:.2} km", m / 1000.0)
+        format!("{} km", w::fmt(m / 1000.0, 2))
     } else if m >= 1.0 {
-        format!("{m:.1} m")
+        format!("{} m", w::fmt(m, 1))
     } else {
         format!("{:.0} cm", m * 100.0)
     }

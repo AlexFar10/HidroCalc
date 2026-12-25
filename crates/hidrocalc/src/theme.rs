@@ -9,6 +9,8 @@ pub struct Palette {
     pub panel2: Color32,
     pub border: Color32,
     pub border_strong: Color32,
+    /// Conturul câmpurilor și al bifelor: minimum 3:1 față de panou (WCAG 1.4.11).
+    pub field: Color32,
     pub ink: Color32,
     pub ink2: Color32,
     pub muted: Color32,
@@ -36,6 +38,7 @@ pub const LIGHT: Palette = Palette {
     panel2: hex(0xDFE7F0),
     border: hex(0xCCD7E3),
     border_strong: hex(0xB0BFD0),
+    field: hex(0x7E8B9D),
     ink: hex(0x0E1621),
     ink2: hex(0x243142),
     muted: hex(0x455366),
@@ -59,6 +62,7 @@ pub const DARK: Palette = Palette {
     panel2: hex(0x232C38),
     border: hex(0x2D3745),
     border_strong: hex(0x3C4959),
+    field: hex(0x6B798D),
     ink: hex(0xF1F4F8),
     ink2: hex(0xD5DCE6),
     muted: hex(0xA4AFBF),
@@ -83,6 +87,7 @@ pub const LIGHT_HC: Palette = Palette {
     panel2: hex(0xE3EAF2),
     border: hex(0x6B7A8C),
     border_strong: hex(0x3F4D5E),
+    field: hex(0x3F4D5E),
     ink: hex(0x05090F),
     ink2: hex(0x111A26),
     muted: hex(0x2E3B4B),
@@ -106,6 +111,7 @@ pub const DARK_HC: Palette = Palette {
     panel2: hex(0x141B25),
     border: hex(0x8A99AD),
     border_strong: hex(0xB8C4D4),
+    field: hex(0xB8C4D4),
     ink: hex(0xFFFFFF),
     ink2: hex(0xEEF2F7),
     muted: hex(0xC9D3E0),
@@ -177,9 +183,7 @@ fn visuals(p: &Palette, dark: bool) -> Visuals {
     w.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
     w.noninteractive.fg_stroke = Stroke::new(1.0, p.ink2);
     w.noninteractive.corner_radius = r;
-    for (wv, fill, stroke) in
-        [(&mut w.inactive, p.panel, p.border), (&mut w.hovered, p.accent_soft, p.border_strong), (&mut w.active, p.accent_soft, p.accent), (&mut w.open, p.accent_soft, p.border_strong)]
-    {
+    for (wv, fill, stroke) in [(&mut w.inactive, p.panel, p.field), (&mut w.hovered, p.accent_soft, p.accent), (&mut w.active, p.accent_soft, p.accent), (&mut w.open, p.accent_soft, p.accent)] {
         wv.bg_fill = fill;
         wv.weak_bg_fill = fill;
         wv.bg_stroke = Stroke::new(1.0, stroke);
@@ -223,6 +227,8 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_visuals_of(egui::Theme::Light, visuals(pal_for(false), false));
     ctx.set_visuals_of(egui::Theme::Dark, visuals(pal_for(true), true));
     ctx.all_styles_mut(|s| {
+        // Glisoarele și câmpurile numerice egui: același separator zecimal ca restul aplicației.
+        s.number_formatter = egui::style::NumberFormatter::new(|v, d| crate::widgets::local_decimals(&egui::emath::format_with_decimals_in_range(v, d)));
         s.interaction.tooltip_delay = 0.1;
         s.interaction.show_tooltips_only_when_still = false;
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
@@ -281,6 +287,8 @@ mod contrast_tests {
                 let r = ratio(fg, bg);
                 assert!(r >= min, "{name}: {n} are contrast {r:.2} (< {min})");
             }
+            let r = ratio(p.field, p.panel);
+            assert!(r >= 3.0, "{name}: conturul câmpurilor are contrast {r:.2} (< 3)");
         }
     }
 }

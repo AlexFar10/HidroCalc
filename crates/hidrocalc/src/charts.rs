@@ -32,14 +32,14 @@ fn axes(ui: &mut Ui, height: f32, y_max: f64, decimals: usize) -> (egui::Respons
     let p = pal(ui);
     let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), height), Sense::hover());
     let r = resp.rect;
-    let plot = Rect::from_min_max(Pos2::new(r.left() + 48.0, r.top() + 6.0), Pos2::new(r.right() - 8.0, r.bottom() - 22.0));
+    let plot = Rect::from_min_max(Pos2::new(r.left() + 48.0, r.top() + 6.0), Pos2::new(r.right() - 28.0, r.bottom() - 22.0));
     let y_max = nice_max(y_max);
     let grid = Stroke::new(1.0, p.border);
     for i in 0..=4 {
         let f = i as f32 / 4.0;
         let y = plot.bottom() - f * plot.height();
         painter.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], grid);
-        painter.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, fmt(y_max * f as f64, decimals), FontId::proportional(10.5), p.muted);
+        painter.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, fmt(y_max * f as f64, decimals), FontId::proportional(12.0), p.muted);
     }
     (resp, painter, Frame { plot, y_max })
 }
@@ -66,7 +66,7 @@ pub fn bars(ui: &mut Ui, labels: &[String], series: &[(Vec<f64>, Color32, String
             base += v;
         }
         if n <= 30 || i % (n / 30 + 1) == 0 {
-            painter.text(Pos2::new(cx, f.plot.bottom() + 4.0), Align2::CENTER_TOP, label, FontId::proportional(10.5), p.muted);
+            painter.text(Pos2::new(cx, f.plot.bottom() + 4.0), Align2::CENTER_TOP, label, FontId::proportional(12.0), p.muted);
         }
         let col = Rect::from_min_max(Pos2::new(cx - slot / 2.0, f.plot.top()), Pos2::new(cx + slot / 2.0, f.plot.bottom()));
         if resp.hover_pos().is_some_and(|h| col.contains(h)) {
@@ -97,7 +97,7 @@ pub fn velocity_scatter(ui: &mut Ui, points: &[(String, f64, f64)], height: f32)
     for i in 0..=4 {
         let d = d_max * i as f64 / 4.0;
         let x = f.plot.left() + (d / d_max) as f32 * f.plot.width();
-        painter.text(Pos2::new(x, f.plot.bottom() + 4.0), Align2::CENTER_TOP, format!("{d:.0} mm"), FontId::proportional(10.5), p.muted);
+        painter.text(Pos2::new(x, f.plot.bottom() + 4.0), Align2::CENTER_TOP, format!("{d:.0} mm"), FontId::proportional(12.0), p.muted);
     }
     let mut hovered = None;
     for (i, (_, d, v)) in points.iter().enumerate() {
@@ -111,7 +111,7 @@ pub fn velocity_scatter(ui: &mut Ui, points: &[(String, f64, f64)], height: f32)
         let (name, d, v) = &points[i];
         resp.on_hover_ui_at_pointer(|ui| {
             ui.label(egui::RichText::new(name).strong());
-            ui.label(format!("Di = {d:.1} mm"));
+            ui.label(format!("Di = {} mm", fmt(*d, 1)));
             ui.label(format!("v = {} m/s", fmt(*v, 3)));
         });
     }
@@ -126,20 +126,27 @@ pub fn profile(ui: &mut Ui, ground: &[(f64, f64)], depth: f64, ground_name: &str
     let (lo, hi) = (z_min - span * 0.1, z_max + span * 0.1);
     let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), height), Sense::hover());
     let r = resp.rect;
-    let plot = Rect::from_min_max(Pos2::new(r.left() + 56.0, r.top() + 6.0), Pos2::new(r.right() - 8.0, r.bottom() - 22.0));
+    let plot = Rect::from_min_max(Pos2::new(r.left() + 56.0, r.top() + 6.0), Pos2::new(r.right() - 28.0, r.bottom() - 22.0));
     let pos = |x: f64, z: f64| Pos2::new(plot.left() + (x / x_max.max(1e-9)) as f32 * plot.width(), plot.bottom() - ((z - lo) / (hi - lo)) as f32 * plot.height());
     for i in 0..=4 {
         let f = i as f64 / 4.0;
         let z = lo + (hi - lo) * f;
         let y = pos(0.0, z).y;
         painter.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(1.0, p.border));
-        painter.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, fmt(z, 1), FontId::proportional(10.5), p.muted);
+        painter.text(Pos2::new(plot.left() - 6.0, y), Align2::RIGHT_CENTER, fmt(z, 1), FontId::proportional(12.0), p.muted);
         let x = x_max * f;
-        painter.text(Pos2::new(pos(x, lo).x, plot.bottom() + 4.0), Align2::CENTER_TOP, format!("{x:.0} m"), FontId::proportional(10.5), p.muted);
+        painter.text(Pos2::new(pos(x, lo).x, plot.bottom() + 4.0), Align2::CENTER_TOP, format!("{x:.0} m"), FontId::proportional(12.0), p.muted);
     }
     let ground_pts: Vec<Pos2> = ground.iter().map(|(x, z)| pos(*x, *z)).collect();
     let pipe_pts: Vec<Pos2> = ground.iter().map(|(x, z)| pos(*x, *z - depth)).collect();
     painter.add(egui::Shape::line(ground_pts, Stroke::new(2.0, GREEN)));
     painter.add(egui::Shape::line(pipe_pts, Stroke::new(2.0, CYAN)));
-    painter.text(plot.right_top() + Vec2::new(-4.0, 4.0), Align2::RIGHT_TOP, format!("— {ground_name}   — {pipe_name}"), FontId::proportional(11.0), p.muted);
+    // Legenda, în culorile liniilor.
+    let mut at = plot.right_top() + Vec2::new(-4.0, 2.0);
+    for (name, color) in [(pipe_name, CYAN), (ground_name, GREEN)] {
+        let r = painter.text(at, Align2::RIGHT_TOP, name, FontId::proportional(12.0), p.ink2);
+        let y = r.center().y;
+        painter.line_segment([Pos2::new(r.left() - 22.0, y), Pos2::new(r.left() - 6.0, y)], Stroke::new(3.0, color));
+        at.x = r.left() - 38.0;
+    }
 }

@@ -414,13 +414,13 @@ impl View3D {
         });
         ui.horizontal_wrapped(|ui| {
             let mut ex = setting_f64(p, "view3DExaggeration", 5.0);
-            let l = ui.label(t.tf("view3d.exaggeration", &[("val", &format!("{ex}"))])).id;
+            let l = ui.label(t.tf("view3d.exaggeration", &[("val", &w::display_num(ex))])).id;
             if ui.add(egui::Slider::new(&mut ex, 1.0..=20.0).step_by(0.5).show_value(false)).labelled_by(l).changed() {
                 set(p, "view3DExaggeration", json!(ex));
             }
             let mut depth = setting_f64(p, "pipeDepth", DEFAULT_PIPE_DEPTH);
             let l = ui.label(t.t("view3d.pipeDepth")).id;
-            if ui.add(egui::DragValue::new(&mut depth).range(0.3..=5.0).speed(0.05)).labelled_by(l).changed() {
+            if ui.add(egui::DragValue::new(&mut depth).range(0.3..=5.0).custom_parser(w::parse_decimal).speed(0.05)).labelled_by(l).changed() {
                 set(p, "pipeDepth", json!(depth));
             }
             let mut show = p.network_canvas_settings.get("showTerrain3D").and_then(Value::as_bool) != Some(false);
@@ -470,15 +470,15 @@ impl View3D {
             } else {
                 String::new()
             };
-            ui.label(RichText::new(status).size(11.5).color(pl.muted));
+            ui.label(RichText::new(status).size(12.0).color(pl.muted));
             if self.grid_error.is_some() && ui.small_button(t.t("view3d.terrainRetry")).clicked() {
                 self.grid_error = None;
             }
             if !scene.topo.is_empty() {
-                ui.label(RichText::new(t.tf("view3d.topoCount", &[("n", &scene.topo.len().to_string())])).size(11.5).color(pl.muted));
+                ui.label(RichText::new(t.tf("view3d.topoCount", &[("n", &scene.topo.len().to_string())])).size(12.0).color(pl.muted));
             }
         });
-        ui.label(RichText::new(t.tf("view3d.hint", &[("base", &w::fmt(scene.base_elevation, 2))])).size(11.0).color(pl.muted));
+        ui.label(RichText::new(t.tf("view3d.hint", &[("base", &w::fmt(scene.base_elevation, 2))])).size(12.0).color(pl.muted));
     }
 
     fn interact(&mut self, ui: &Ui, resp: &egui::Response, scene: &Scene) {
@@ -607,7 +607,7 @@ impl View3D {
                 let Some(seg) = p.ground.windows(2).nth((p.ground.len() - 1) / 2) else { continue };
                 let m = [0, 1, 2].map(|k| (seg[0][k] + seg[1][k]) / 2.0);
                 if let Some((s, _)) = cam.project(f3(m)) {
-                    let txt = if p.d_ext > 0.0 { format!("{} · De {} · {:.1} m", p.label, p.d_ext, p.length_m) } else { format!("{} · {:.1} m", p.label, p.length_m) };
+                    let txt = if p.d_ext > 0.0 { format!("{} · De {} · {} m", p.label, p.d_ext, w::fmt(p.length_m, 1)) } else { format!("{} · {} m", p.label, w::fmt(p.length_m, 1)) };
                     label(painter, s, &txt, Color32::from_black_alpha(178), Color32::WHITE);
                 }
             }

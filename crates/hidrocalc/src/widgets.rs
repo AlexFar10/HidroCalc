@@ -3,9 +3,38 @@
 
 use crate::theme::{palette, Palette};
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke, TextEdit, Ui};
+use hidro_core::progress::StepState;
 
 pub fn pal(ui: &Ui) -> &'static Palette {
     palette(ui.ctx())
+}
+
+thread_local! {
+    static DECIMAL_COMMA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Separatorul zecimal al valorilor afișate: virgulă în română, punct în engleză.
+pub fn set_decimal_comma(on: bool) {
+    DECIMAL_COMMA.with(|c| c.set(on));
+}
+
+/// Înlocuiește punctul dintre două cifre cu separatorul zecimal al limbii curente.
+pub fn local_decimals(s: &str) -> String {
+    if !DECIMAL_COMMA.with(std::cell::Cell::get) {
+        return s.to_string();
+    }
+    let c: Vec<char> = s.chars().collect();
+    let digit = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(char::is_ascii_digit);
+    c.iter().enumerate().map(|(i, &ch)| if ch == '.' && digit(i.checked_sub(1)) && digit(Some(i + 1)) { ',' } else { ch }).collect()
+}
+
+/// „Ctrl” din texte devine „⌘” pe macOS, unde aceasta e tasta folosită.
+pub fn keys_text(ctx: &egui::Context, s: &str) -> String {
+    if ctx.os().is_mac() {
+        s.replace("Ctrl+Shift+", "⌘⇧").replace("Ctrl+", "⌘").replace("Ctrl", "⌘")
+    } else {
+        s.to_string()
+    }
 }
 
 /// Formatare numerică cu `d` zecimale; `-` pentru NaN/infinit.
@@ -14,8 +43,8 @@ pub fn fmt(v: f64, d: usize) -> String {
         let s = format!("{v:.d$}");
         // „-0.000” (zero negativ sau rotunjit la zero) se afișează fără minus.
         match s.strip_prefix('-') {
-            Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_string(),
-            _ => s,
+            Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => local_decimals(rest),
+            _ => local_decimals(&s),
         }
     } else {
         "-".into()
@@ -23,15 +52,15 @@ pub fn fmt(v: f64, d: usize) -> String {
 }
 
 /// Afișarea „naturală” a unei valori introduse (fără zerouri inutile).
-fn display_num(v: f64) -> String {
+pub fn display_num(v: f64) -> String {
     if v == 0.0 {
         "0".into()
     } else {
         let s = format!("{v}");
         if s.len() > 14 {
-            format!("{v:.6}").trim_end_matches('0').trim_end_matches('.').to_string()
+            local_decimals(format!("{v:.6}").trim_end_matches('0').trim_end_matches('.'))
         } else {
-            s
+            local_decimals(&s)
         }
     }
 }
@@ -113,7 +142,7 @@ pub fn formula(ui: &mut Ui, lines: &[String]) {
         soft_box(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             for l in lines {
-                ui.add(egui::Label::new(RichText::new(unit_text(ui.ctx(), l)).monospace().size(12.0).color(p.ink2)).wrap());
+                ui.add(egui::Label::new(RichText::new(local_decimals(&unit_text(ui.ctx(), l))).monospace().size(12.0).color(p.ink2)).wrap());
             }
         });
     });
@@ -153,7 +182,7 @@ pub fn centered_result(ui: &mut Ui, title: &str, value: &str, unit: &str, lines:
         soft_box(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             for l in lines {
-                ui.add(egui::Label::new(RichText::new(unit_text(ui.ctx(), l)).monospace().size(12.0).color(p.ink2)).wrap());
+                ui.add(egui::Label::new(RichText::new(local_decimals(&unit_text(ui.ctx(), l))).monospace().size(12.0).color(p.ink2)).wrap());
             }
         });
     }
@@ -211,7 +240,7 @@ pub fn step_header(ui: &mut Ui, title: &str, subtitle: &str) {
 
 pub fn section_title(ui: &mut Ui, text: &str) {
     let p = pal(ui);
-    ui.label(RichText::new(text.to_uppercase()).size(11.5).strong().color(p.muted));
+    ui.label(RichText::new(text.to_uppercase()).size(12.0).strong().color(p.muted));
     ui.add_space(4.0);
 }
 
@@ -220,10 +249,10 @@ fn field_label(ui: &mut Ui, label: &str, tooltip: Option<&str>, computed: bool) 
     let p = pal(ui);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let id = ui.label(RichText::new(label).size(12.5).color(p.ink2).strong()).id;
+        let id = ui.label(RichText::new(label).size(13.0).color(p.ink2).strong()).id;
         if computed {
             let text = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("computed_label"))).unwrap_or("calculat");
-            ui.label(RichText::new(text).size(10.5).color(p.muted).italics());
+            ui.label(RichText::new(text).size(12.0).color(p.muted).italics());
         }
         if let Some(tip) = tooltip {
             help_icon(ui, tip);
@@ -258,7 +287,7 @@ fn help_icon(ui: &mut Ui, tip: &str) {
 
 fn unit_suffix(ui: &mut Ui, unit: Option<&str>) {
     if let Some(u) = unit {
-        ui.label(RichText::new(unit_text(ui.ctx(), u)).monospace().size(11.5).color(pal(ui).muted));
+        ui.label(RichText::new(unit_text(ui.ctx(), u)).monospace().size(12.0).color(pal(ui).muted));
     }
 }
 
@@ -298,9 +327,10 @@ fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&
     let mut buf = if focused { ui.data(|d| d.get_temp::<String>(buf_id)).unwrap_or_else(|| display_num(*value)) } else { display_num(*value) };
     let width = ui.available_width().max(50.0);
     let right = unit.map_or(8, |u| (u.chars().count() as f32 * 7.5 + 18.0) as i8);
-    let mut resp = ui.add(TextEdit::singleline(&mut buf).id(edit_id).desired_width(width).margin(Margin { left: 8, right, top: 4, bottom: 4 }).font(egui::TextStyle::Monospace));
+    let mut resp =
+        ui.add(TextEdit::singleline(&mut buf).id(edit_id).align(egui::Align2::LEFT_CENTER).desired_width(width).margin(Margin { left: 8, right, top: 4, bottom: 4 }).font(egui::TextStyle::Monospace));
     if let Some(u) = unit {
-        ui.painter().text(resp.rect.right_center() - egui::vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, u, egui::FontId::monospace(11.5), pal(ui).muted);
+        ui.painter().text(resp.rect.right_center() - egui::vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, u, egui::FontId::monospace(12.0), pal(ui).muted);
     }
     if let Some(l) = label {
         resp = resp.labelled_by(l);
@@ -310,13 +340,13 @@ fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&
     let t_empty = t_trim.is_empty();
     let intermediate = matches!(t_trim, "-" | "+" | "." | "," | "-." | "-,");
     let invalid = !t_trim.is_empty() && !intermediate && parse(&buf).is_none();
-    let (msg_key, fallback) = if parse_decimal(&buf).is_some() { ("negative_number_msg", "Valoarea nu poate fi negativă") } else { ("invalid_number_msg", "Introdu un număr") };
+    let (msg_key, fallback) = if parse_decimal(&buf).is_some() { ("negative_number_msg", "Valoarea nu poate fi negativă") } else { ("invalid_number_msg", "Introduceți un număr") };
     if invalid {
         let p = pal(ui);
         ui.painter().rect_stroke(resp.rect, CornerRadius::same(7), Stroke::new(1.5, p.danger), egui::StrokeKind::Inside);
         if label.is_some() {
             let msg = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with(msg_key))).unwrap_or(fallback);
-            ui.label(RichText::new(format!("⚠ {msg}")).size(11.5).color(p.danger));
+            ui.label(RichText::new(format!("⚠ {msg}")).size(12.0).color(p.danger));
         }
     }
     let mut changed = false;
@@ -344,7 +374,7 @@ pub fn text_field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> b
     let mut changed = false;
     ui.vertical(|ui| {
         let label_id = field_label(ui, label, None, false);
-        changed = ui.add(TextEdit::singleline(value).hint_text(hint).desired_width(ui.available_width())).labelled_by(label_id).changed();
+        changed = ui.add(TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER).hint_text(hint).desired_width(ui.available_width())).labelled_by(label_id).changed();
     });
     changed
 }
@@ -403,22 +433,102 @@ pub enum CardSize {
     Large,
 }
 
-pub fn result_card(ui: &mut Ui, label: &str, value: f64, unit: &str, primary: bool, size: CardSize) {
-    result_card_dec(ui, label, value, unit, primary, size, 3);
-}
-
-pub fn result_card_dec(ui: &mut Ui, label: &str, value: f64, unit: &str, primary: bool, size: CardSize, decimals: usize) {
+/// Un rezultat: denumirea, simbolul din formule (opțional) și valoarea cu două zecimale;
+/// precizia completă rămâne în formule.
+pub fn result_card(ui: &mut Ui, label: &str, symbol: &str, value: f64, unit: &str, primary: bool, size: CardSize) {
     let p = pal(ui);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(RichText::new(label).size(12.0).color(p.muted));
+        ui.label(RichText::new(label).size(13.0).color(p.ink2));
         ui.horizontal(|ui| {
             let base = if size == CardSize::Large { 28.0 } else { 19.0 };
             let sz = if primary { base + 3.0 } else { base };
-            ui.label(RichText::new(fmt(value, decimals)).monospace().size(sz).color(if primary { p.accent } else { p.ink }));
-            ui.label(RichText::new(unit_text(ui.ctx(), unit)).size(12.0).color(p.muted));
+            ui.label(RichText::new(fmt(value, 2)).monospace().size(sz).color(if primary { p.accent } else { p.ink }));
+            if value.is_finite() {
+                ui.label(RichText::new(unit_text(ui.ctx(), unit)).size(12.0).color(p.muted));
+            }
         });
+        if !symbol.is_empty() {
+            ui.label(RichText::new(symbol).monospace().size(12.0).color(p.muted));
+        }
     });
+}
+
+/// Mesaj de îndrumare cu un buton de acțiune; întoarce `true` la click.
+pub fn guide_banner(ui: &mut Ui, title: &str, hint: &str, button: &str) -> bool {
+    let p = pal(ui);
+    egui::Frame::new()
+        .fill(p.accent_soft)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(title).color(p.ink));
+                    ui.label(RichText::new(hint).size(12.5).color(p.muted));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| primary_button(ui, button).clicked()).inner
+            })
+            .inner
+        })
+        .inner
+}
+
+/// Rând de taburi; întoarce tabul ales, dacă s-a schimbat.
+pub fn tabs(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    let p = pal(ui);
+    let mut out = None;
+    ui.horizontal(|ui| {
+        for (i, label) in labels.iter().enumerate() {
+            let on = i == selected;
+            let text = RichText::new(*label).strong().color(if on { p.accent } else { p.muted });
+            if ui.add(egui::Button::new(text).fill(if on { p.accent_soft } else { Color32::TRANSPARENT }).stroke(Stroke::NONE)).clicked() && !on {
+                out = Some(i);
+            }
+        }
+    });
+    out
+}
+
+/// Secțiune pliabilă din bara laterală.
+pub fn fold(ui: &mut Ui, id: &str, title: &str, open: bool, add: impl FnOnce(&mut Ui)) {
+    let p = pal(ui);
+    let text = RichText::new(title.to_uppercase()).size(12.0).strong().color(p.muted);
+    egui::CollapsingHeader::new(text).id_salt(id).default_open(open).show_unindented(ui, add);
+}
+
+/// Un pas în bara de sus: cerc cu starea (număr = necompletat, ✓ = completat, ! = de verificat)
+/// și, dacă e loc, numele. `label` e textul pentru cititoarele de ecran și pentru indiciu.
+pub fn step_tab(ui: &mut Ui, n: usize, name: Option<&str>, label: &str, state: StepState, selected: bool) -> egui::Response {
+    let p = pal(ui);
+    let galley = name.map(|t| ui.painter().layout_no_wrap(t.into(), egui::FontId::proportional(12.5), if selected { p.ink } else { p.ink2 }));
+    let text_w = galley.as_ref().map_or(0.0, |g| g.size().x + 6.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(STEP_ICON_W + text_w, 28.0), egui::Sense::click());
+    if selected || resp.hovered() {
+        ui.painter().rect_filled(rect, CornerRadius::same(6), if selected { p.accent_soft } else { p.panel2 });
+    }
+    let c = egui::pos2(rect.left() + 12.0, rect.center().y);
+    let (fill, line, fg, mark) = match state {
+        StepState::Empty => (Color32::TRANSPARENT, p.field, p.muted, n.to_string()),
+        StepState::Done => (p.accent, p.accent, p.accent_fg, "✓".to_string()),
+        StepState::Warning => (p.warning_soft, p.warning, p.warning, "!".to_string()),
+    };
+    ui.painter().circle(c, 7.0, fill, Stroke::new(1.2, line));
+    ui.painter().text(c, egui::Align2::CENTER_CENTER, mark, egui::FontId::new(10.0, egui::FontFamily::Name("Medium".into())), fg);
+    if let Some(g) = galley {
+        ui.painter().galley(egui::pos2(rect.left() + STEP_ICON_W, rect.center().y - g.size().y / 2.0), g, p.ink2);
+    }
+    describe(&resp, egui::Role::Button, label);
+    resp.on_hover_text(label)
+}
+
+/// Lățimea unui pas fără nume.
+pub const STEP_ICON_W: f32 = 24.0;
+
+/// Lățimea barei de pași cu toate numele afișate.
+pub fn step_tabs_width(ui: &Ui, names: &[&str], spacing: f32) -> f32 {
+    names.iter().map(|t| ui.painter().layout_no_wrap((*t).into(), egui::FontId::proportional(12.5), Color32::WHITE).size().x + STEP_ICON_W + 6.0 + spacing).sum()
 }
 
 /// Valoare centrată (etichetă deasupra, număr dedesubt), pentru tablouri de sinteză.
@@ -438,19 +548,7 @@ pub fn metric_centered(ui: &mut Ui, label: &str, value: impl Into<Option<f64>>, 
     });
 }
 
-/// Buton plat de bară de instrumente; cel selectat are fundal discret.
-pub fn tool_button(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
-    let p = pal(ui);
-    let txt = RichText::new(text).size(12.5).color(if selected { p.ink } else { p.ink2 });
-    let b = egui::Button::new(txt).corner_radius(CornerRadius::same(6));
-    if selected {
-        ui.add(b.fill(p.accent_soft).stroke(Stroke::NONE))
-    } else {
-        ui.add(b.frame_when_inactive(false))
-    }
-}
-
-/// Ca `tool_button`, dar pe toată lățimea disponibilă (paleta laterală).
+/// Buton plat pe toată lățimea disponibilă (paleta laterală); cel selectat are fundal discret.
 pub fn tool_button_w(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
     let p = pal(ui);
     let txt = RichText::new(text).size(12.5).color(if selected { p.ink } else { p.ink2 });
@@ -579,6 +677,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn decimals_follow_the_language() {
+        set_decimal_comma(true);
+        assert_eq!((fmt(12.5, 2), display_num(0.15)), ("12,50".into(), "0,15".into()));
+        assert_eq!(local_decimals("3.6 × 1 × 5. Gata"), "3,6 × 1 × 5. Gata");
+        assert_eq!(parse_decimal(&display_num(0.15)), Some(0.15));
+        set_decimal_comma(false);
+        assert_eq!(fmt(12.5, 2), "12.50");
+    }
+
+    #[test]
     fn decimal_parsing_accepts_comma() {
         assert_eq!(parse_decimal("1,5"), Some(1.5));
         assert_eq!(parse_decimal(" 0.15 "), Some(0.15));
@@ -662,7 +770,7 @@ mod a11y_tests {
         input.focus();
         input.type_text("abc");
         h.run();
-        assert!(h.query_by_label_contains("Introdu un număr").is_some(), "lipsește mesajul de eroare lângă câmp");
+        assert!(h.query_by_label_contains("Introduceți un număr").is_some(), "lipsește mesajul de eroare lângă câmp");
     }
 
     #[test]

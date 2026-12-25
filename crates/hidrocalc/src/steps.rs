@@ -7,18 +7,28 @@ use eframe::egui::{self, RichText, Ui};
 use hidro_core::defaults::{institution_default, INSTITUTION_DEFAULTS, UNIT_TYPE_PRESETS};
 use hidro_core::model::{ProjectData, PublicConsumer};
 use hidro_core::pipeline::ProjectResults;
+use hidro_core::progress::{display_results, has_consumers, RESERVOIR_HEAD_RANGE};
 
 /// Afișează pasul curent; întoarce pasul cerut din conținut (ex. „Mergi la Rețea”).
 pub fn show(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net: &mut NetworkUi) -> Option<u32> {
     let mut go = None;
+    if (3..=6).contains(&p.current_step) && !has_consumers(p) {
+        w::centered(ui, 1080.0, |ui| {
+            if w::guide_banner(ui, t.t("steps.needConsumers"), t.t("steps.needConsumersHint"), t.t("steps.goToConsumers")) {
+                go = Some(2);
+            }
+        });
+        ui.add_space(12.0);
+    }
+    let shown = &display_results(p, r);
     match p.current_step {
         1 => step1(ui, t, p),
         2 => step2(ui, t, p),
-        3 => step3(ui, t, p, r),
-        4 => step4(ui, t, p, r),
-        5 => step5(ui, t, p, r),
-        6 => step6(ui, t, p, r),
-        7 => step7(ui, t, p, r),
+        3 => step3(ui, t, p, shown),
+        4 => step4(ui, t, p, shown),
+        5 => step5(ui, t, p, shown),
+        6 => step6(ui, t, p, shown),
+        7 => step7(ui, t, p, shown),
         8 => crate::network_ui::step8(ui, t, p, r, net),
         _ => go = crate::network_ui::step9(ui, t, p, r, net),
     }
@@ -139,7 +149,7 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
                         t.t("step2.colKor").to_string(),
                         String::new(),
                     ] {
-                        ui.label(RichText::new(h.to_uppercase()).size(10.5).color(pl.muted).strong());
+                        ui.label(RichText::new(h.to_uppercase()).size(12.0).color(pl.muted).strong());
                     }
                     ui.end_row();
                     for (i, pc) in c.public_consumers.iter_mut().enumerate() {
@@ -228,12 +238,12 @@ fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             });
             ui.add_space(12.0);
             ui.vertical(|ui| {
-                let block = |ui: &mut Ui, title: &str, cards: [(&str, f64); 3], unit: &str, lines: Vec<String>| {
+                let block = |ui: &mut Ui, title: &str, cards: [(&str, &str, f64); 3], unit: &str, lines: Vec<String>| {
                     w::card(ui, |ui| {
-                        ui.label(RichText::new(title.to_uppercase()).size(11.5).color(pl.muted).strong());
+                        ui.label(RichText::new(title.to_uppercase()).size(12.0).color(pl.muted).strong());
                         ui.columns(3, |c| {
-                            for (i, (label, v)) in cards.iter().enumerate() {
-                                w::result_card(&mut c[i], label, *v, unit, i == 2, CardSize::Normal);
+                            for (i, (label, symbol, v)) in cards.iter().enumerate() {
+                                w::result_card(&mut c[i], label, symbol, *v, unit, i == 2, CardSize::Normal);
                             }
                         });
                         ui.add_space(4.0);
@@ -244,7 +254,7 @@ fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 block(
                     ui,
                     t.t("step3.dailyMeanFlow"),
-                    [("Q_n_zi_med_gosp", wn.q_n_zi_med_gosp), ("Q_n_zi_med_pub", wn.q_n_zi_med_pub), ("Q_n_zi_med", wn.q_n_zi_med)],
+                    [(t.t("step3.domestic"), "Q_n_zi_med_gosp", wn.q_n_zi_med_gosp), (t.t("step3.public"), "Q_n_zi_med_pub", wn.q_n_zi_med_pub), (t.t("step3.total"), "Q_n_zi_med", wn.q_n_zi_med)],
                     "m³/zi",
                     vec![
                         format!("Q_n_zi_med_gosp = (Ng × qg) / 1000 = ({n} × {qg}) / 1000 = {} m³/zi", w::fmt(wn.q_n_zi_med_gosp, 3)),
@@ -255,7 +265,7 @@ fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 block(
                     ui,
                     t.t("step3.dailyMaxFlow"),
-                    [("Q_n_zi_max_g", wn.q_n_zi_max_gosp), ("Q_n_zi_max_pub", wn.q_n_zi_max_pub), ("Q_n_zi_max", wn.q_n_zi_max)],
+                    [(t.t("step3.domestic"), "Q_n_zi_max_g", wn.q_n_zi_max_gosp), (t.t("step3.public"), "Q_n_zi_max_pub", wn.q_n_zi_max_pub), (t.t("step3.total"), "Q_n_zi_max", wn.q_n_zi_max)],
                     "m³/zi",
                     vec![
                         format!("Q_n_zi_max_g = Q_n_zi_med_gosp × k_zi_g = {} × {} = {} m³/zi", w::fmt(wn.q_n_zi_med_gosp, 3), k.kzi_gosp, w::fmt(wn.q_n_zi_max_gosp, 3)),
@@ -266,7 +276,7 @@ fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 block(
                     ui,
                     t.t("step3.hourlyMaxFlow"),
-                    [("Q_n_or_max_gosp", wn.q_n_or_max_gosp), ("Q_n_or_max_pub", wn.q_n_or_max_pub), ("Q_n_or_max", wn.q_n_or_max)],
+                    [(t.t("step3.domestic"), "Q_n_or_max_gosp", wn.q_n_or_max_gosp), (t.t("step3.public"), "Q_n_or_max_pub", wn.q_n_or_max_pub), (t.t("step3.total"), "Q_n_or_max", wn.q_n_or_max)],
                     "m³/h",
                     vec![
                         format!("Q_n_or_max_gosp = Q_n_zi_max_g × k_or / 24 = {} × {} / 24 = {} m³/h", w::fmt(wn.q_n_zi_max_gosp, 3), k.kor_gosp, w::fmt(wn.q_n_or_max_gosp, 3)),
@@ -302,16 +312,16 @@ fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             ui.add_space(12.0);
             ui.vertical(|ui| {
                 w::card(ui, |ui| {
-                    w::result_card(ui, "QS or max", wd.q_s_or_max_ls, "l/s", true, CardSize::Large);
+                    w::result_card(ui, t.t("step4.maxHourly"), "Q_s_or_max", wd.q_s_or_max_ls, "l/s", true, CardSize::Large);
                     ui.add_space(10.0);
                     let items = [
-                        ("QS zi med", wd.q_s_zi_med, "m³/zi", wn.q_n_zi_med, "Q_s_zi_med"),
-                        ("QS zi max", wd.q_s_zi_max, "m³/zi", wn.q_n_zi_max, "Q_s_zi_max"),
-                        ("QS or max", wd.q_s_or_max, "m³/h", wn.q_n_or_max, "Q_s_or_max"),
+                        (t.t("step4.meanDaily"), wd.q_s_zi_med, "m³/zi", wn.q_n_zi_med, "Q_s_zi_med"),
+                        (t.t("step4.maxDaily"), wd.q_s_zi_max, "m³/zi", wn.q_n_zi_max, "Q_s_zi_max"),
+                        (t.t("step4.maxHourly"), wd.q_s_or_max, "m³/h", wn.q_n_or_max, "Q_s_or_max"),
                     ];
                     ui.columns(3, |c| {
-                        for (i, (label, v, unit, _, _)) in items.iter().enumerate() {
-                            w::result_card(&mut c[i], label, *v, unit, false, CardSize::Normal);
+                        for (i, (label, v, unit, _, symbol)) in items.iter().enumerate() {
+                            w::result_card(&mut c[i], label, symbol, *v, unit, false, CardSize::Normal);
                         }
                     });
                     ui.add_space(6.0);
@@ -337,8 +347,8 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         let h = &mut p.hydrants;
         let hr = &r.hydrants;
         ui.columns(2, |c| {
-            w::result_card(&mut c[0], t.t("step5.vRI"), hr.v_ri, "m³", true, CardSize::Large);
-            w::result_card(&mut c[1], t.t("step5.qRI"), hr.q_ri, "m³/zi", true, CardSize::Large);
+            w::result_card(&mut c[0], t.t("step5.vRI"), "", hr.v_ri, "m³", true, CardSize::Large);
+            w::result_card(&mut c[1], t.t("step5.qRI"), "", hr.q_ri, "m³/zi", true, CardSize::Large);
         });
         ui.add_space(6.0);
         w::formula(
@@ -366,7 +376,7 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             w::num_field(ui, &label, v, unit, tip);
         };
         w::card(ui, |ui| {
-            w::section_title(ui, &format!("{}  ·  sursă V_RI", t.t("step5.exterior")));
+            w::section_title(ui, t.t("step5.exterior"));
             ui.columns(3, |c| {
                 nf(
                     &mut c[0],
@@ -501,7 +511,7 @@ fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             ui.columns(2, |c| {
                 for (i, (_b, _col, title, subtitle, qlabel, qv, unit, lines)) in pair.iter().enumerate() {
                     w::card(&mut c[i], |ui| {
-                        w::centered_result(ui, &format!("{title} · {subtitle}"), &w::fmt(*qv, 3), &format!("{unit}  ·  {qlabel}"), lines);
+                        w::centered_result(ui, &format!("{title} · {subtitle}"), &w::fmt(*qv, 2), &format!("{unit}  ·  {qlabel}"), lines);
                     });
                 }
             });
@@ -520,7 +530,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         let rz = &mut p.reservoir;
         let rr = &r.reservoir;
         let cr_diff = rr.cota_radier - rz.cota_teren;
-        let cr_warning = !(8.0..=20.0).contains(&cr_diff);
+        let cr_warning = rz.hb > 0.0 && !RESERVOIR_HEAD_RANGE.contains(&cr_diff);
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.cotesGeometrie"));
@@ -546,7 +556,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 w::num_field(&mut c[0], t.t("step7.lTotala"), &mut rz.l, Some("m"), Some(t.tip("Lungimea totală a rețelei de distribuție (poate fi importată din schemă). Date de proiect.")));
                 if total_len > 0.0 {
                     c[0].horizontal(|ui| {
-                        ui.label(RichText::new(format!("{} {} m", t.t("step7.fromSections"), w::fmt(total_len, 1))).size(11.5).color(pl.muted));
+                        ui.label(RichText::new(format!("{} {} m", t.t("step7.fromSections"), w::fmt(total_len, 1))).size(12.0).color(pl.muted));
                         if rz.l != total_len && ui.link(t.t("step7.importBtn")).clicked() {
                             rz.l = (total_len * 10.0).round() / 10.0;
                         }
@@ -555,14 +565,14 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 w::computed_field(
                     &mut c[1],
                     t.t("step7.hr"),
-                    &w::fmt(rr.hr, 4),
+                    &w::fmt(rr.hr, 2),
                     Some("mH₂O"),
                     Some(t.tip("Pierderea de sarcină pe circuitul rezervor–branșament, calculată: i_med × L_totală. Sursă: NP 133.")),
                     false,
                 );
                 w::computed_field(&mut c[2], t.t("step7.cotaRadier"), &w::fmt(rr.cota_radier, 2), Some("mdMN"), None, cr_warning);
                 if cr_warning {
-                    c[2].label(RichText::new(t.tf("step7.crWarning", &[("diff", &w::fmt(cr_diff, 2))])).size(11.5).color(pl.danger));
+                    c[2].label(RichText::new(t.tf("step7.crWarning", &[("diff", &w::fmt(cr_diff, 2))])).size(12.0).color(pl.danger));
                 }
             });
             ui.add_space(6.0);
@@ -597,7 +607,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             let cil = rz.forma == "cilindric";
             if cil || rz.forma == "paralelipipedic" {
                 ui.add_space(16.0);
-                ui.label(RichText::new(t.t(if cil { "step7.dimCilindric" } else { "step7.dimParalelipipedic" }).to_uppercase()).size(11.5).color(pl.muted).strong());
+                ui.label(RichText::new(t.t(if cil { "step7.dimCilindric" } else { "step7.dimParalelipipedic" }).to_uppercase()).size(12.0).color(pl.muted).strong());
                 let mut fields: Vec<(String, &mut f64, &str)> =
                     vec![(t.t("step7.dimInaltimeTotala").to_string(), &mut rz.dim_inaltime_totala, "mm"), (t.t("step7.dimInaltimeRezervot").to_string(), &mut rz.dim_inaltime_rezervot, "mm")];
                 if cil {
@@ -628,16 +638,23 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumCompensare"));
-            ui.label(RichText::new("V_comp = c × Q_s_zi_max [m³]").monospace().size(11.5).color(pl.muted));
+            ui.label(RichText::new("V_comp = c × Q_s_zi_max [m³]").monospace().size(12.0).color(pl.muted));
             ui.columns(3, |c| {
                 w::num_field(
                     &mut c[0],
                     t.t("step7.cCoef"),
                     &mut rz.c,
                     None,
-                    Some(t.tip("Valoare subunitară (< 1). Implicit 0.15 conform NP 133. Reprezintă fracțiunea din debitul zilnic maxim necesară pentru compensarea variațiilor orare.")),
+                    Some(t.tip("Valoare subunitară (< 1). Implicit 0,15 conform NP 133. Reprezintă fracțiunea din debitul zilnic maxim necesară pentru compensarea variațiilor orare.")),
                 );
-                w::computed_field(&mut c[1], "V_comp", &w::fmt(rr.v_compensation, 3), Some("m³"), Some(t.tip("Volumul de compensare orară, calculat: V_comp = c × Q_s_zi_max. Sursă: NP 133.")), false);
+                w::computed_field(
+                    &mut c[1],
+                    t.t("step7.vCompField"),
+                    &w::fmt(rr.v_compensation, 2),
+                    Some("m³"),
+                    Some(t.tip("Volumul de compensare orară, calculat: V_comp = c × Q_s_zi_max. Sursă: NP 133.")),
+                    false,
+                );
             });
             ui.add_space(4.0);
             w::formula(ui, &[format!("V_comp = c × Q_s_zi_max = {} × {} = {} m³", rz.c, w::fmt(r.water_demand.q_s_zi_max, 3), w::fmt(rr.v_compensation, 3))]);
@@ -646,7 +663,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumAvarie"));
-            ui.label(RichText::new("V_av = Q_min × (T_av – T_i) – Q_a × T_av [m³]").monospace().size(11.5).color(pl.muted));
+            ui.label(RichText::new("V_av = Q_min × (T_av – T_i) – Q_a × T_av [m³]").monospace().size(12.0).color(pl.muted));
             ui.columns(3, |c| {
                 w::num_field(&mut c[0], t.t("step7.coefDebitMin"), &mut rz.coef_debit_min, None, None);
                 w::num_field(&mut c[1], t.t("step7.tAv"), &mut rz.t_av, Some("h"), None);
@@ -655,11 +672,18 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             ui.add_space(8.0);
             ui.columns(3, |c| {
                 w::num_field(&mut c[0], t.t("step7.qa"), &mut rz.qa, Some("m³/h"), None);
-                w::computed_field(&mut c[1], "Q_min", &w::fmt(rr.q_min, 3), Some("m³/h"), Some(t.tip("Debitul minim orar, calculat: Q_min = coef × Q_s_zi_max / 24. Sursă: NP 133.")), false);
+                w::computed_field(
+                    &mut c[1],
+                    t.t("step7.qMinField"),
+                    &w::fmt(rr.q_min, 2),
+                    Some("m³/h"),
+                    Some(t.tip("Debitul minim orar, calculat: Q_min = coef × Q_s_zi_max / 24. Sursă: NP 133.")),
+                    false,
+                );
                 w::computed_field(
                     &mut c[2],
-                    "V_avarie",
-                    &w::fmt(rr.v_emergency, 3),
+                    t.t("step7.vAvField"),
+                    &w::fmt(rr.v_emergency, 2),
                     Some("m³"),
                     Some(t.tip("Volumul de avarie, calculat: V_av = Q_min × (T_av − T_i) − Q_a × T_av. Sursă: NP 133.")),
                     false,
@@ -677,15 +701,15 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumTotal"));
-            ui.label(RichText::new("V_rez = V_compensare + V_rezervă_incendiu + V_avarie").monospace().size(11.5).color(pl.muted));
+            ui.label(RichText::new("V_rez = V_compensare + V_rezervă_incendiu + V_avarie").monospace().size(12.0).color(pl.muted));
             ui.columns(2, |c| {
-                w::result_card(&mut c[0], t.t("step7.vCompCard"), rr.v_compensation, "m³", false, CardSize::Normal);
-                w::result_card(&mut c[1], t.t("step7.vIncCard"), rr.v_fire_reserve, "m³", false, CardSize::Normal);
+                w::result_card(&mut c[0], t.t("step7.vCompCard"), "", rr.v_compensation, "m³", false, CardSize::Normal);
+                w::result_card(&mut c[1], t.t("step7.vIncCard"), "", rr.v_fire_reserve, "m³", false, CardSize::Normal);
             });
             ui.add_space(6.0);
             ui.columns(2, |c| {
-                w::result_card(&mut c[0], t.t("step7.vAvCard"), rr.v_emergency.max(0.0), "m³", false, CardSize::Normal);
-                w::result_card(&mut c[1], t.t("step7.vTotalCard"), rr.v_total, "m³", true, CardSize::Large);
+                w::result_card(&mut c[0], t.t("step7.vAvCard"), "", rr.v_emergency.max(0.0), "m³", false, CardSize::Normal);
+                w::result_card(&mut c[1], t.t("step7.vTotalCard"), "", rr.v_total, "m³", true, CardSize::Large);
             });
             ui.add_space(6.0);
             w::formula(ui, &[format!("V_rez = {} + {} + {} = {} m³", w::fmt(rr.v_compensation, 3), w::fmt(rr.v_fire_reserve, 3), w::fmt(rr.v_emergency.max(0.0), 3), w::fmt(rr.v_total, 3))]);

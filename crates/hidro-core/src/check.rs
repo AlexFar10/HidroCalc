@@ -34,6 +34,8 @@ impl NodeCheck {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CriticalPath {
     pub names: Vec<String>,
+    /// Indicii tronsoanelor, din amonte în aval.
+    pub sections: Vec<usize>,
     pub head_loss: f64,
 }
 
@@ -74,6 +76,11 @@ impl NetworkCheck {
         }
     }
 
+    /// Cea mai mică presiune disponibilă [mH₂O].
+    pub fn min_pressure(&self) -> Option<f64> {
+        self.nodes.iter().filter_map(|n| n.values.pressure_down).min_by(f64::total_cmp)
+    }
+
     pub fn below_minimum(&self) -> usize {
         self.nodes.iter().filter(|n| n.ok() == Some(false)).count()
     }
@@ -96,15 +103,15 @@ fn critical_path(secs: &[NetworkSection], nodes: &[NodeCheck]) -> Option<Critica
     let head_loss = nodes[end].values.head_loss?;
 
     let index: HashMap<&str, usize> = secs.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
-    let mut names = Vec::new();
+    let mut sections = Vec::new();
     let mut cur = Some(end);
     // Nodurile cu pierdere cunoscută sunt legate de rezervor, deci traseul nu poate avea cicluri.
     while let Some(i) = cur {
-        names.push(secs[i].name.clone());
+        sections.push(i);
         cur = secs[i].parent_section_id.as_deref().and_then(|p| index.get(p).copied());
     }
-    names.reverse();
-    Some(CriticalPath { names, head_loss })
+    sections.reverse();
+    Some(CriticalPath { names: sections.iter().map(|&i| secs[i].name.clone()).collect(), sections, head_loss })
 }
 
 /// Se apelează după `pipeline::compute_network` (folosește pierderile din tronsoane).

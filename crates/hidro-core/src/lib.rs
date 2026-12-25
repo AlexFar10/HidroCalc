@@ -6,6 +6,7 @@
 //! - [`calculations`] — formulele NP 133 / P 118/2-2013 (pașii 3–8)
 //! - [`pipeline`] — lanțul de calcul al pașilor 3–7 direct pe `ProjectData`
 //! - [`check`] — verificarea rețelei: presiuni, traseu critic, bilanț de debite
+//! - [`progress`] — starea pașilor și valorile de afișat când lipsesc date
 //! - [`schema`] — schema rețelei: scară, import topologie tronsoane
 //! - [`defaults`] — valori implicite normative
 //! - [`export`] — date pentru documente, cantități, DXF, Memoriu tehnic (.docx)
@@ -22,6 +23,7 @@ pub mod export;
 pub mod geo;
 pub mod model;
 pub mod pipeline;
+pub mod progress;
 pub mod scene3d;
 pub mod schema;
 pub mod terrain;
