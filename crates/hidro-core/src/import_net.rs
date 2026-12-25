@@ -5,7 +5,7 @@ use crate::calculations::network::PEHD_DIAMETERS;
 use crate::export::epanet::Network;
 use crate::geo::{compute_tile_zoom, latlng_to_world, stereo70_to_wgs84, LatLng, MapAnchor};
 use crate::gis::{Coords, Line};
-use crate::model::{ProjectData, SchemaElement, SchemaKind};
+use crate::model::{ProjectData, SchemaElement, SchemaKind, MAX_SECTIONS};
 use crate::schema::{build_sections_from_schema, meters_per_px, tronson_end, BOX_W};
 use std::collections::{HashMap, VecDeque};
 
@@ -105,7 +105,8 @@ fn orient(ends: &[(usize, usize)], n_nodes: usize, roots: &[usize]) -> (Vec<(usi
 }
 
 /// Rupe liniile acolo unde capătul alteia le atinge pe parcurs (ramificații în T).
-fn split_at_ends(lines: Vec<Line>, tol: f64) -> Vec<Line> {
+/// `None` = ar ieși mai mult de `max` linii.
+fn split_at_ends(lines: Vec<Line>, tol: f64, max: usize) -> Option<Vec<Line>> {
     // Capetele, pe o grilă rară, ca fiecare segment să verifice doar vecinii lui.
     let size = tol.max(lines.iter().map(|l| l.pts.windows(2).map(|w| dist(w[0], w[1])).sum::<f64>()).sum::<f64>() / lines.len().max(1) as f64);
     let cell = |v: f64| (v / size).floor() as i64;
@@ -142,6 +143,9 @@ fn split_at_ends(lines: Vec<Line>, tol: f64) -> Vec<Line> {
             cuts.sort_by(|p, q| p.0.total_cmp(&q.0));
             for (_, p) in cuts {
                 if dist(p, cur[0]) > tol {
+                    if out.len() >= max {
+                        return None;
+                    }
                     cur.push(p);
                     out.push(Line { pts: std::mem::replace(&mut cur, vec![p]), ..l.clone() });
                 }
@@ -154,7 +158,7 @@ fn split_at_ends(lines: Vec<Line>, tol: f64) -> Vec<Line> {
             out.push(Line { pts: cur, ..l });
         }
     }
-    out
+    (out.len() <= max).then_some(out)
 }
 
 fn tronson(id: String, label: String, pts: &[Pt]) -> SchemaElement {
@@ -171,8 +175,9 @@ fn sources(schema: &[SchemaElement]) -> Vec<Pt> {
 
 /// Adaugă traseele în desenul proiectului. Coordonatele geografice se așază pe hartă (care se
 /// ancorează acum, dacă nu era); cele locale, în centrul `center`. `tol` = distanța [m] sub care
-/// două capete sunt considerate legate.
-pub fn add_lines(p: &mut ProjectData, lines: Vec<Line>, coords: Coords, center: Pt, tol: f64, mut new_id: impl FnMut() -> String) -> Oriented {
+/// două capete sunt considerate legate. `None` = desenul ar trece de [`MAX_SECTIONS`]; proiectul
+/// rămâne neschimbat.
+pub fn add_lines(p: &mut ProjectData, lines: Vec<Line>, coords: Coords, center: Pt, tol: f64, mut new_id: impl FnMut() -> String) -> Option<Oriented> {
     let ratio = p.network_canvas_settings.get("scaleRatio").and_then(serde_json::Value::as_f64).unwrap_or(1000.0);
     let m = meters_per_px(ratio);
     let all = || lines.iter().flat_map(|l| l.pts.iter().copied());
@@ -180,6 +185,7 @@ pub fn add_lines(p: &mut ProjectData, lines: Vec<Line>, coords: Coords, center: 
     let (y0, y1) = all().fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.1), b.max(q.1)));
     let mid = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     let geo = |q: Pt| if coords == Coords::Stereo70 { stereo70_to_wgs84(q.0, q.1) } else { LatLng { lat: q.1, lng: q.0 } };
+    let mut anchor = None;
     let to_world: Box<dyn Fn(Pt) -> Pt> = if coords == Coords::Local {
         Box::new(move |q| (center.0 + (q.0 - mid.0) / m, center.1 - (q.1 - mid.1) / m))
     } else {
@@ -188,7 +194,7 @@ pub fn add_lines(p: &mut ProjectData, lines: Vec<Line>, coords: Coords, center: 
             MapAnchor { lat: c.lat, lng: c.lng, world_x: center.0, world_y: center.1, tile_zoom: 0.0 }
         });
         a.tile_zoom = compute_tile_zoom(a.lat, ratio);
-        p.network_canvas_settings.map_anchor = Some(a);
+        anchor = Some(a);
         let rot = p.network_canvas_settings.get("mapRotation").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
         Box::new(move |q| {
             let g = geo(q);
@@ -197,14 +203,18 @@ pub fn add_lines(p: &mut ProjectData, lines: Vec<Line>, coords: Coords, center: 
     };
     let world: Vec<Line> = lines.iter().map(|l| Line { pts: l.pts.iter().map(|q| to_world(*q)).collect(), ..l.clone() }).collect();
     let tol = (tol / m).max(1e-6);
-    let world = split_at_ends(world, tol);
+    let mut n = p.network_schema.iter().filter(|e| e.kind == SchemaKind::Tronson).count();
+    // Limita se aplică după rupere: câteva mii de linii care se ating pot da milioane de bucăți.
+    let world = split_at_ends(world, tol, MAX_SECTIONS.saturating_sub(n))?;
+    if anchor.is_some() {
+        p.network_canvas_settings.map_anchor = anchor;
+    }
     let mut nodes = Nodes::new(tol);
     let ends: Vec<(usize, usize)> = world.iter().map(|l| (nodes.insert(l.pts[0]), nodes.insert(l.pts[l.pts.len() - 1]))).collect();
     // Rădăcina: capătul cel mai apropiat de fiecare rezervor desenat.
     let nearest = |s: Pt| (0..nodes.at.len()).min_by(|&a, &b| dist(nodes.at[a], s).total_cmp(&dist(nodes.at[b], s)));
     let roots: Vec<usize> = sources(&p.network_schema).into_iter().filter_map(nearest).collect();
     let (order, stats) = orient(&ends, nodes.at.len(), &roots);
-    let mut n = p.network_schema.iter().filter(|e| e.kind == SchemaKind::Tronson).count();
     for (e, reversed, _) in order {
         let mut pts = world[e].pts.clone();
         let last = pts.len() - 1;
@@ -215,7 +225,7 @@ pub fn add_lines(p: &mut ProjectData, lines: Vec<Line>, coords: Coords, center: 
         n += 1;
         p.network_schema.push(tronson(new_id(), format!("Tr {n}"), &pts));
     }
-    stats
+    Some(stats)
 }
 
 /// Întoarce tronsoanele desenate greșit, astfel încât apa să curgă dinspre rezervor.
@@ -359,7 +369,7 @@ mod tests {
         // Trunchi de 400 m cu o ramură în T la 100 m (la 0,3 m de el) și un inel.
         let lines = vec![line(&[(0.0, 0.0), (400.0, 0.0)]), line(&[(100.0, 0.3), (100.0, 80.0)]), line(&[(100.0, 80.0), (0.0, 0.0)])];
         let mut id = ids();
-        let stats = add_lines(&mut p, lines, Coords::Local, (0.0, 0.0), 0.5, &mut id);
+        let stats = add_lines(&mut p, lines, Coords::Local, (0.0, 0.0), 0.5, &mut id).unwrap();
         assert_eq!(stats, Oriented { pipes: 4, loops: 1, islands: 0 });
         p.network_sections = build_sections_from_schema(&p.network_schema, &[], 1000.0, &mut id);
         assert_eq!(p.network_sections.iter().filter(|s| s.parent_section_id.is_none()).count(), 1, "un singur tronson pornește din rezervor");
@@ -382,7 +392,7 @@ mod tests {
     #[test]
     fn geographic_lines_anchor_the_map() {
         let mut p = ProjectData::default();
-        let stats = add_lines(&mut p, vec![line(&[(21.20, 45.75), (21.21, 45.75)])], Coords::Wgs84, (10.0, 20.0), 0.5, ids());
+        let stats = add_lines(&mut p, vec![line(&[(21.20, 45.75), (21.21, 45.75)])], Coords::Wgs84, (10.0, 20.0), 0.5, ids()).unwrap();
         assert_eq!((stats.pipes, p.network_canvas_settings.map_anchor.is_some()), (1, true));
         let real = 0.01f64.to_radians() * 6_378_137.0 * 45.75f64.to_radians().cos();
         let drawn = p.network_schema[0].path_length() * meters_per_px(1000.0);
@@ -410,5 +420,18 @@ mod tests {
             assert_eq!((a.parent_section_id.is_some(), b.cota_down), (b.parent_section_id.is_some(), Some(80.0)));
         }
         assert!(unconnected_sections(&q.network_schema, &q.network_sections).is_empty());
+    }
+
+    #[test]
+    fn the_limit_counts_the_pieces_after_splitting() {
+        // 100 de linii lungi, fiecare atinsă de aceleași 100 de capete: 10.000 de bucăți.
+        let mut lines: Vec<Line> = (0..100).map(|i| line(&[(0.0, i as f64 * 1e-4), (1000.0, i as f64 * 1e-4)])).collect();
+        lines.extend((1..=100).map(|i| line(&[(i as f64 * 9.0, 0.005), (i as f64 * 9.0, 50.0)])));
+        let mut p = ProjectData::default();
+        assert_eq!(add_lines(&mut p, lines, Coords::Local, (0.0, 0.0), 0.5, ids()), None);
+        assert!(p.network_schema.is_empty() && p.network_canvas_settings.map_anchor.is_none());
+        // Ce e deja desenat intră în limită.
+        p.network_schema = (0..MAX_SECTIONS).map(|i| tronson(i.to_string(), i.to_string(), &[(0.0, 0.0), (1.0, 0.0)])).collect();
+        assert_eq!(add_lines(&mut p, vec![line(&[(0.0, 0.0), (9.0, 0.0)])], Coords::Local, (0.0, 0.0), 0.5, ids()), None);
     }
 }

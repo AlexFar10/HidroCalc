@@ -934,7 +934,8 @@
     "needsReservoir": "Draw the reservoir or source first: orientation starts there.",
     "skipped": "{{n}} pumps or valves in the file were not imported.",
     "reservoirHead": "Water level of the reservoir in the file: {{h}} m. Fill in the Reservoir step to check the pressures.",
-    "doneNoReservoir": "{{n}} sections added. Draw the reservoir, then use “Orient from the reservoir”."
+    "doneNoReservoir": "{{n}} sections added. Draw the reservoir, then use “Orient from the reservoir”.",
+    "tooManyPieces": "The drawing would have more than {{max}} sections, including the branches in the file. Choose fewer layers."
   },
   "mapSource": {
     "title": "Map source",

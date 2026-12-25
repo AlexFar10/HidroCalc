@@ -874,7 +874,8 @@
     "needsReservoir": "Desenați întâi rezervorul sau sursa: de acolo pornește orientarea.",
     "skipped": "{{n}} pompe sau vane din fișier nu au fost importate.",
     "reservoirHead": "Cota apei în rezervorul din fișier: {{h}} m. Completați pasul Rezervor pentru verificarea presiunilor.",
-    "doneNoReservoir": "{{n}} tronsoane adăugate. Desenați rezervorul, apoi folosiți „Orientează dinspre rezervor”."
+    "doneNoReservoir": "{{n}} tronsoane adăugate. Desenați rezervorul, apoi folosiți „Orientează dinspre rezervor”.",
+    "tooManyPieces": "Desenul ar avea peste {{max}} tronsoane, cu ramificațiile din fișier cu tot. Alegeți mai puține straturi."
   },
   "mapSource": {
     "title": "Sursa hărții",

@@ -71,6 +71,9 @@ impl MapSource {
     }
 }
 
+/// Mărimea maximă a unei dale comprimate.
+const MAX_TILE_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Fișier MBTiles (o bază SQLite cu dale), deschis doar pentru citire.
 struct MbTiles(rusqlite::Connection);
 
@@ -87,7 +90,11 @@ impl MbTiles {
     fn tile(&self, (z, x, y): TileKey) -> Result<Option<Vec<u8>>, String> {
         // MBTiles numără rândurile de jos în sus.
         let row = (1i64 << z) - 1 - y as i64;
-        match self.0.query_row("SELECT tile_data FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3", [z as i64, x as i64, row], |r| r.get(0)) {
+        match self.0.query_row(
+            "SELECT CASE WHEN length(tile_data) <= ?4 THEN tile_data END FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3",
+            [z as i64, x as i64, row, MAX_TILE_BYTES as i64],
+            |r| r.get(0),
+        ) {
             Ok(b) => Ok(Some(b)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e.to_string()),
@@ -103,7 +110,7 @@ impl MbTiles {
 /// Fișierul are dale imagine (cele vectoriale nu se pot desena).
 pub fn check_mbtiles(path: &std::path::Path) -> Result<(), String> {
     let f = MbTiles::open(path)?;
-    let sample: Vec<u8> = f.0.query_row("SELECT tile_data FROM tiles LIMIT 1", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    let sample: Vec<u8> = f.0.query_row("SELECT CASE WHEN length(tile_data) <= ?1 THEN tile_data END FROM tiles LIMIT 1", [MAX_TILE_BYTES as i64], |r| r.get(0)).map_err(|e| e.to_string())?;
     decode(&sample).map(|_| ())
 }
 
@@ -133,18 +140,28 @@ pub struct TileCache {
 }
 
 fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
-    // O dală are cel mult 1024 px; ceva mai mare nu e o dală.
-    if img.width() > 1024 || img.height() > 1024 {
-        return Err(format!("dală de {}×{} px", img.width(), img.height()));
-    }
+    // O dală are cel mult 1024 px. Limita se aplică înainte de decodare: un fișier mic poate
+    // descrie o imagine uriașă.
+    let mut limits = image::Limits::default();
+    (limits.max_image_width, limits.max_image_height, limits.max_alloc) = (Some(1024), Some(1024), Some(16 * 1024 * 1024));
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?.to_rgba8();
     Ok(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
 }
 
+/// Descrierea erorii fără adresă: aceasta poate conține cheia utilizatorului la furnizor.
+fn describe_error(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code, _) => format!("HTTP {code}"),
+        ureq::Error::Transport(t) => t.kind().to_string(),
+    }
+}
+
 fn download(url: &str, agent: &ureq::Agent) -> Result<Vec<u8>, String> {
-    let resp = agent.get(url).call().map_err(|e| e.to_string())?;
+    let resp = agent.get(url).call().map_err(describe_error)?;
     let mut b = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(resp.into_reader(), 8 * 1024 * 1024), &mut b).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(resp.into_reader(), MAX_TILE_BYTES), &mut b).map_err(|e| e.to_string())?;
     Ok(b)
 }
 
@@ -285,7 +302,7 @@ impl TileCache {
                 Ok(None) => Entry::Missing,
                 Ok(Some(img)) => Entry::Ready(ctx.load_texture(format!("osm-{}-{}-{}", key.0, key.1, key.2), img, TextureOptions::LINEAR), self.clock),
                 Err(e) => {
-                    log::warn!("dală OSM {key:?}: {e}");
+                    log::warn!("dală {key:?}: {e}");
                     Entry::Error(Instant::now())
                 }
             };
@@ -360,7 +377,29 @@ mod tests {
         assert_eq!((f.zoom_range(), f.meta("attribution").as_deref()), ((3.0, 3.0), Some("Test")));
         c.execute("UPDATE tiles SET tile_data = ?1", [&b"vector"[..]]).unwrap();
         assert!(check_mbtiles(&path).is_err());
+        c.execute("UPDATE tiles SET tile_data = zeroblob(?1)", [MAX_TILE_BYTES as i64 + 1]).unwrap();
+        assert!(f.tile((3, 1, 0)).is_err(), "o dală prea mare nu se citește");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_images_are_refused() {
+        let png = |w, h| {
+            let mut b = Vec::new();
+            image::RgbImage::new(w, h).write_to(&mut std::io::Cursor::new(&mut b), image::ImageFormat::Png).unwrap();
+            b
+        };
+        assert!(decode(&png(1024, 1024)).is_ok());
+        assert!(decode(&png(1025, 1)).is_err() && decode(&png(1, 1025)).is_err());
+    }
+
+    #[test]
+    fn download_errors_do_not_reveal_the_address() {
+        // Port local închis: nu se contactează niciun serviciu.
+        let e = download("https://127.0.0.1:9/1/2/3.jpg?key=CHEIE", &ureq::agent()).unwrap_err();
+        assert!(!e.contains("CHEIE") && !e.contains("127.0.0.1"), "{e}");
+        let status = ureq::Error::Status(403, ureq::Response::new(403, "Forbidden", "").unwrap());
+        assert_eq!(describe_error(status), "HTTP 403");
     }
 
     #[test]

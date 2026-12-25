@@ -987,7 +987,7 @@ fn large_networks_stay_responsive() {
         lines.push(line((x, 0.0), (x, 80.0)));
     }
     let mut id = || uuid::Uuid::new_v4().to_string();
-    hidro_core::import_net::add_lines(p, lines, hidro_core::gis::Coords::Local, (0.0, 0.0), 0.5, &mut id);
+    hidro_core::import_net::add_lines(p, lines, hidro_core::gis::Coords::Local, (0.0, 0.0), 0.5, &mut id).unwrap();
     p.network_sections = hidro_core::schema::build_sections_from_schema(&p.network_schema, &[], 1000.0, &mut id);
     assert_eq!(p.network_sections.len(), 1000);
     p.current_step = 8;

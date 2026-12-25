@@ -97,9 +97,14 @@ impl HidroApp {
         let Some(p) = &mut self.project else { return };
         let keep = |l: &Line| im.layers.iter().any(|(name, _, on)| *on && *name == l.layer);
         let lines: Vec<Line> = im.lines.into_iter().filter(|l| keep(l)).collect();
-        self.net_ui.canvas.before_external_change(p);
         let center = self.net_ui.canvas.map.view.map_or((0.0, 0.0), |v| v.0);
-        let stats = import_net::add_lines(p, lines, im.coords, center, im.tolerance, new_id);
+        // Pe o copie: un import refuzat nu lasă urme nici în desen, nici în „Anulează”.
+        let mut next = p.clone();
+        let Some(stats) = import_net::add_lines(&mut next, lines, im.coords, center, im.tolerance, new_id) else {
+            return self.toast(self.t.tf("import.tooManyPieces", &[("max", &MAX_SECTIONS.to_string())]), true);
+        };
+        self.net_ui.canvas.before_external_change(p);
+        *p = next;
         p.network_sections = hidro_core::schema::build_sections_from_schema(&p.network_schema, &p.network_sections, crate::canvas::scale_ratio(p), new_id);
         self.report_import(stats);
     }
