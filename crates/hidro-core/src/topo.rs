@@ -136,9 +136,20 @@ fn parse_csv(text: &str, crs: Crs) -> ParseResult {
             res.skipped_no_z += 1;
             continue;
         }
-        match to_latlng(vals[0], vals[1], crs) {
-            Some(ll) if valid_z(vals[2]) => res.points.push((name, ll, vals[2])),
-            _ => res.skipped_invalid += 1,
+        let point = |v: &[f64]| to_latlng(v[0], v[1], crs).filter(|_| valid_z(v[2])).map(|ll| (ll, v[2]));
+        let in_romania = |p: &Option<(LatLng, f64)>| p.is_some_and(|(ll, _)| ro_lat(ll.lat) && ro_lng(ll.lng));
+        let mut found = point(&vals);
+        // „Nr X Y Z Cod”: textul e codul punctului, iar primul număr e numărul lui, nu X.
+        if vals.len() >= 4 && nums[0].is_some() && !in_romania(&found) {
+            let shifted = point(&vals[1..]);
+            if in_romania(&shifted) || found.is_none() {
+                found = shifted;
+                name = Some(format!("{}", vals[0]));
+            }
+        }
+        match found {
+            Some((ll, z)) => res.points.push((name, ll, z)),
+            None => res.skipped_invalid += 1,
         }
     }
     res
@@ -228,6 +239,19 @@ mod tests {
         assert_eq!(r.points[1].0.as_deref(), Some("2"));
         assert!((r.points[1].2 - 92.10).abs() < 1e-9);
         assert_eq!(r.skipped_no_z, 1);
+    }
+
+    #[test]
+    fn point_number_followed_by_a_code_is_accepted() {
+        for (line, name) in [("1 476000 208000 91.5 BORNA", "1"), ("12;476000;208000;91,5;BORNA", "12"), ("P1;476000;208000;91.5;BORNA", "P1"), ("7;45.722138;21.2466;91.5;COD", "7")] {
+            let r = parse_file("a.csv", line, Crs::Auto);
+            assert_eq!((r.points.len(), r.skipped_invalid), (1, 0), "{line}");
+            assert_eq!((r.points[0].0.as_deref(), r.points[0].2), (Some(name), 91.5), "{line}");
+            assert!((r.points[0].1.lat - 45.7221).abs() < 1e-3, "{line}");
+        }
+        // Codul de la sfârșit, fără număr de punct: X rămâne primul.
+        let r = parse_file("a.csv", "476000 208000 91.5 3 BORNA", Crs::Auto);
+        assert_eq!(r.points[0].2, 91.5);
     }
 
     #[test]

@@ -17,12 +17,17 @@ fn prices(p: &ProjectData) -> serde_json::Map<String, Value> {
     p.network_canvas_settings.get(PRICES).and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
+/// Prețul unui articol, după cheia lui stabilă; proiectele vechi îl au după denumire.
+fn price_of(prices: &serde_json::Map<String, Value>, it: &quantities::QuantityItem) -> f64 {
+    prices.get(&it.key).or_else(|| prices.get(&it.denumire)).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
 /// Valoarea totală a devizului (fără TVA), din prețurile salvate.
 pub fn total_cost(p: &ProjectData, r: &ProjectResults, t: &I18n) -> f64 {
     let tr = |k: &str, a: &[(&str, &str)]| t.tf(k, a);
     let q = quantities::build(p, &p.network_sections, Some(&r.reservoir), &tr);
     let pr = prices(p);
-    q.items.iter().map(|i| i.cantitate * pr.get(&i.denumire).and_then(Value::as_f64).unwrap_or(0.0)).sum()
+    q.items.iter().map(|i| i.cantitate * price_of(&pr, i)).sum()
 }
 
 /// Deviz estimativ: cantitățile din antemăsurătoare × prețul unitar editabil.
@@ -47,12 +52,13 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
             }
             ui.end_row();
             for it in &q.items {
-                let mut price = pr.get(&it.denumire).and_then(Value::as_f64).unwrap_or(0.0);
+                let mut price = price_of(&pr, it);
                 ui.label(RichText::new(&it.denumire).size(12.5));
                 ui.label(RichText::new(&it.um).size(12.0).color(pl.muted));
                 ui.label(RichText::new(fmt(it.cantitate, 2)).monospace());
                 if ui.add(egui::DragValue::new(&mut price).speed(1.0).range(0.0..=1.0e9).min_decimals(0).max_decimals(2)).on_hover_text(t.t("estimate.priceTip")).changed() {
-                    pr.insert(it.denumire.clone(), json!(price));
+                    pr.remove(&it.denumire);
+                    pr.insert(it.key.clone(), json!(price));
                     changed = true;
                 }
                 let v = it.cantitate * price;
@@ -165,4 +171,35 @@ pub fn profile_card(ui: &mut Ui, t: &I18n, p: &ProjectData) {
         ui.label(RichText::new(t.tf("profile.hint", &[("d", &fmt(depth, 2))])).size(11.0).color(pl.muted));
         crate::charts::profile(ui, &ground, depth, t.t("profile.ground"), t.t("profile.pipe"), 230.0);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::Lang;
+
+    #[test]
+    fn prices_survive_language_and_volume_changes() {
+        let (ro, en) = (I18n::new(Lang::Ro), I18n::new(Lang::En));
+        let mut p = ProjectData::default();
+        let mut s = NetworkSection::new("a".into(), "Tr1".into());
+        (s.length, s.q_extern) = (100.0, 2.0);
+        p.network_sections = vec![s];
+        p.consumers.inhabitants = 500.0;
+        hidro_core::pipeline::compute_network(&mut p).unwrap();
+        let r = hidro_core::pipeline::compute(&p);
+        let tr = |k: &str, a: &[(&str, &str)]| ro.tf(k, a);
+        let items = quantities::build(&p, &p.network_sections, Some(&r.reservoir), &tr).items;
+        // Un preț salvat de o versiune veche (după denumire) se folosește în continuare.
+        p.network_canvas_settings.set(PRICES, json!({ items[0].denumire.clone(): 10.0 }));
+        assert!((total_cost(&p, &r, &ro) - items[0].cantitate * 10.0).abs() < 1e-6);
+
+        let by_key: serde_json::Map<String, Value> = items.iter().map(|i| (i.key.clone(), json!(10.0))).collect();
+        p.network_canvas_settings.set(PRICES, Value::Object(by_key));
+        let total = total_cost(&p, &r, &ro);
+        assert!(total > 0.0);
+        assert_eq!(total, total_cost(&p, &r, &en));
+        p.consumers.inhabitants = 5000.0; // alt volum de rezervor
+        assert_eq!(total, total_cost(&p, &hidro_core::pipeline::compute(&p), &ro));
+    }
 }

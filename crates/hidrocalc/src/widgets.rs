@@ -45,9 +45,18 @@ pub fn parse_decimal(s: &str) -> Option<f64> {
     t.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// Conturul de focus se desenează global, pentru orice widget (vezi `app::paint_focus_ring`);
-/// păstrat ca punct unic de apel pentru widgeturile desenate manual.
-pub fn focus_ring(_ui: &Ui, _resp: &egui::Response, _radius: u8) {}
+/// Unitatea afișată: în engleză, cuvintele românești din unități se traduc.
+pub fn unit_text(ctx: &egui::Context, unit: &str) -> String {
+    if !ctx.data(|d| d.get_temp::<bool>(egui::Id::NULL.with("english_units"))).unwrap_or(false) {
+        return unit.to_string();
+    }
+    match unit {
+        "ani" => "years".into(),
+        "loc." => "inh.".into(),
+        "ore" => "h".into(),
+        u => u.replace("/om·zi", "/person·day").replace("/zi", "/day").replace("%/an", "%/year"),
+    }
+}
 
 /// Etichetă pentru cititoarele de ecran la un widget desenat manual.
 pub fn describe(resp: &egui::Response, kind: egui::Role, label: &str) {
@@ -98,13 +107,13 @@ fn formula_id(ui: &Ui) -> egui::Id {
 /// Formulele, ascunse implicit sub o săgeată de expandare.
 pub fn formula(ui: &mut Ui, lines: &[String]) {
     let p = pal(ui);
-    let label = ui.ctx().data(|d| d.get_temp::<String>(egui::Id::NULL.with("formulas_label"))).unwrap_or_else(|| "Formule".into());
+    let label = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("formulas_label"))).unwrap_or("Formule");
     let id = formula_id(ui);
     egui::CollapsingHeader::new(RichText::new(label).size(12.5).color(p.muted)).id_salt(id).default_open(false).show(ui, |ui| {
         soft_box(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             for l in lines {
-                ui.add(egui::Label::new(RichText::new(l).monospace().size(12.0).color(p.ink2)).wrap());
+                ui.add(egui::Label::new(RichText::new(unit_text(ui.ctx(), l)).monospace().size(12.0).color(p.ink2)).wrap());
             }
         });
     });
@@ -118,10 +127,10 @@ pub fn centered_result(ui: &mut Ui, title: &str, value: &str, unit: &str, lines:
     let medium = egui::FontId::new(15.0, egui::FontFamily::Name("Medium".into()));
     let mut val = LayoutJob::default();
     val.append(value, 0.0, TextFormat::simple(egui::FontId::monospace(26.0), p.ink));
-    val.append(unit, 6.0, TextFormat::simple(egui::FontId::proportional(12.5), p.muted));
+    val.append(&unit_text(ui.ctx(), unit), 6.0, TextFormat::simple(egui::FontId::proportional(12.5), p.muted));
     let id = formula_id(ui).with("open");
     let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let label = ui.ctx().data(|d| d.get_temp::<String>(egui::Id::NULL.with("formulas_label"))).unwrap_or_else(|| "Formule".into());
+    let label = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("formulas_label"))).unwrap_or("Formule");
     let mut clicked = false;
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -144,7 +153,7 @@ pub fn centered_result(ui: &mut Ui, title: &str, value: &str, unit: &str, lines:
         soft_box(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             for l in lines {
-                ui.add(egui::Label::new(RichText::new(l).monospace().size(12.0).color(p.ink2)).wrap());
+                ui.add(egui::Label::new(RichText::new(unit_text(ui.ctx(), l)).monospace().size(12.0).color(p.ink2)).wrap());
             }
         });
     }
@@ -213,7 +222,8 @@ fn field_label(ui: &mut Ui, label: &str, tooltip: Option<&str>, computed: bool) 
         ui.spacing_mut().item_spacing.x = 4.0;
         let id = ui.label(RichText::new(label).size(12.5).color(p.ink2).strong()).id;
         if computed {
-            ui.label(RichText::new("calculat").size(10.5).color(p.muted).italics());
+            let text = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("computed_label"))).unwrap_or("calculat");
+            ui.label(RichText::new(text).size(10.5).color(p.muted).italics());
         }
         if let Some(tip) = tooltip {
             help_icon(ui, tip);
@@ -233,7 +243,6 @@ fn help_icon(ui: &mut Ui, tip: &str) {
     let (line, fill) = if hot { (p.accent, p.accent_soft) } else { (p.muted, Color32::TRANSPARENT) };
     ui.painter().circle(c, 8.5, fill, Stroke::new(1.2, line));
     ui.painter().text(c, egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(12.0), line);
-    focus_ring(ui, &resp, 8);
     describe(&resp, egui::Role::Button, tip);
     let resp = resp.on_hover_cursor(egui::CursorIcon::Help);
     let show = |ui: &mut Ui| {
@@ -249,34 +258,40 @@ fn help_icon(ui: &mut Ui, tip: &str) {
 
 fn unit_suffix(ui: &mut Ui, unit: Option<&str>) {
     if let Some(u) = unit {
-        ui.label(RichText::new(u).monospace().size(11.5).color(pal(ui).muted));
+        ui.label(RichText::new(unit_text(ui.ctx(), u)).monospace().size(11.5).color(pal(ui).muted));
     }
 }
 
-/// Câmp numeric etichetat. Textul tastat e păstrat cât timp câmpul are focus,
+/// Câmp numeric etichetat, pentru valori pozitive sau zero. Textul tastat e păstrat cât timp câmpul are focus,
 /// deci se pot introduce valori intermediare ca „0,” sau „-”. Întoarce `true`
 /// când valoarea s-a schimbat.
 pub fn num_field(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, tooltip: Option<&str>) -> bool {
+    labelled_number(ui, label, value, unit, tooltip, false)
+}
+
+/// Ca [`num_field`], pentru mărimi care pot fi și negative (cote, rata de creștere).
+pub fn num_field_signed(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, tooltip: Option<&str>) -> bool {
+    labelled_number(ui, label, value, unit, tooltip, true)
+}
+
+fn labelled_number(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, tooltip: Option<&str>, signed: bool) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
         let label_id = field_label(ui, label, tooltip, false);
-        changed = num_input_labelled(ui, egui::Id::unique(("num", label)).with(ui.scope_id()), value, unit, Some(label_id));
+        changed = num_input_labelled(ui, egui::Id::unique(("num", label)).with(ui.scope_id()), value, unit, Some(label_id), signed);
     });
     changed
 }
 
-/// Păstrat pentru compatibilitate: unitatea e acum mereu în interiorul câmpului,
-/// deci toate câmpurile au aceeași lățime.
-pub fn num_field_reserved(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, tooltip: Option<&str>, _reserve: f32) -> bool {
-    num_field(ui, label, value, unit, tooltip)
-}
-
 /// Doar căsuța numerică (fără etichetă), pentru tabele.
-pub fn num_input(ui: &mut Ui, id: egui::Id, value: &mut f64, _reserve_right: f32) -> bool {
-    num_input_labelled(ui, id, value, None, None)
+pub fn num_input(ui: &mut Ui, id: egui::Id, value: &mut f64) -> bool {
+    num_input_labelled(ui, id, value, None, None, false)
 }
 
-fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&str>, label: Option<egui::Id>) -> bool {
+fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&str>, label: Option<egui::Id>, signed: bool) -> bool {
+    let unit = unit.map(|u| unit_text(ui.ctx(), u));
+    let unit = unit.as_deref();
+    let parse = |s: &str| parse_decimal(s).filter(|v| signed || *v >= 0.0);
     let buf_id = id.with("buf");
     let edit_id = id.with("edit");
     let focused = ui.memory(|m| m.has_focus(edit_id));
@@ -290,28 +305,30 @@ fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&
     if let Some(l) = label {
         resp = resp.labelled_by(l);
     }
-    // Text care nu e (încă) un număr: contur roșu + mesaj, nu doar resetare tăcută la 0.
+    // Text care nu e (încă) un număr: contur roșu + mesaj; rămâne ultima valoare bună.
     let t_trim = buf.trim();
+    let t_empty = t_trim.is_empty();
     let intermediate = matches!(t_trim, "-" | "+" | "." | "," | "-." | "-,");
-    let invalid = !t_trim.is_empty() && !intermediate && parse_decimal(&buf).is_none();
+    let invalid = !t_trim.is_empty() && !intermediate && parse(&buf).is_none();
+    let (msg_key, fallback) = if parse_decimal(&buf).is_some() { ("negative_number_msg", "Valoarea nu poate fi negativă") } else { ("invalid_number_msg", "Introdu un număr") };
     if invalid {
         let p = pal(ui);
         ui.painter().rect_stroke(resp.rect, CornerRadius::same(7), Stroke::new(1.5, p.danger), egui::StrokeKind::Inside);
         if label.is_some() {
-            let msg = ui.ctx().data(|d| d.get_temp::<String>(egui::Id::NULL.with("invalid_number_msg"))).unwrap_or_else(|| "Introdu un număr".into());
+            let msg = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with(msg_key))).unwrap_or(fallback);
             ui.label(RichText::new(format!("⚠ {msg}")).size(11.5).color(p.danger));
         }
     }
     let mut changed = false;
     if resp.changed() {
-        if let Some(v) = parse_decimal(&buf) {
+        if let Some(v) = parse(&buf) {
             if v != *value {
                 *value = v;
                 changed = true;
             }
         }
     }
-    if resp.lost_focus() && parse_decimal(&buf).is_none() && *value != 0.0 {
+    if resp.lost_focus() && t_empty && *value != 0.0 {
         *value = 0.0;
         changed = true;
     }
@@ -399,7 +416,7 @@ pub fn result_card_dec(ui: &mut Ui, label: &str, value: f64, unit: &str, primary
             let base = if size == CardSize::Large { 28.0 } else { 19.0 };
             let sz = if primary { base + 3.0 } else { base };
             ui.label(RichText::new(fmt(value, decimals)).monospace().size(sz).color(if primary { p.accent } else { p.ink }));
-            ui.label(RichText::new(unit).size(12.0).color(p.muted));
+            ui.label(RichText::new(unit_text(ui.ctx(), unit)).size(12.0).color(p.muted));
         });
     });
 }
@@ -415,7 +432,7 @@ pub fn metric_centered(ui: &mut Ui, label: &str, value: impl Into<Option<f64>>, 
         let value = value.into();
         job.append(&value.map_or("-".into(), |v| fmt(v, decimals)), 0.0, egui::text::TextFormat::simple(egui::FontId::monospace(22.0), p.ink));
         if value.is_some() && !unit.is_empty() {
-            job.append(unit, 5.0, egui::text::TextFormat::simple(egui::FontId::proportional(12.0), p.muted));
+            job.append(&unit_text(ui.ctx(), unit), 5.0, egui::text::TextFormat::simple(egui::FontId::proportional(12.0), p.muted));
         }
         ui.label(job);
     });
@@ -463,7 +480,6 @@ pub fn tool_button_icon(ui: &mut Ui, text: &str, selected: bool, icon: impl FnOn
     let fg = if selected { p.accent } else { p.ink2 };
     icon(ui.painter(), egui::pos2(rect.left() + 15.0, rect.center().y), fg);
     ui.painter().text(egui::pos2(rect.left() + 30.0, rect.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(12.5), if selected { p.ink } else { p.ink2 });
-    focus_ring(ui, &resp, 6);
     describe(&resp, egui::Role::Button, text);
     resp
 }
@@ -475,7 +491,6 @@ pub fn icon_button(ui: &mut Ui, tip: &str, icon: impl FnOnce(&egui::Painter, egu
     let fill = if resp.hovered() { p.accent_soft } else { p.panel2 };
     ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
     icon(ui.painter(), rect, if resp.hovered() { p.accent } else { p.ink2 }, fill);
-    focus_ring(ui, &resp, 8);
     describe(&resp, egui::Role::Button, tip);
     resp.on_hover_text(tip)
 }
@@ -539,12 +554,6 @@ pub fn danger_button(ui: &mut Ui, text: &str, armed: bool) -> egui::Response {
     let p = pal(ui);
     let (fg, bg) = if armed { (Color32::WHITE, p.danger) } else { (p.ink2, p.panel2) };
     ui.add(egui::Button::new(RichText::new(text).color(fg).size(12.5)).fill(bg).stroke(Stroke::NONE))
-}
-
-/// Navigarea Înapoi / Următorul e acum în bara de sus a aplicației; păstrată ca no-op
-/// pentru ca pașii să nu mai deseneze butoane proprii.
-pub fn step_nav(_ui: &mut Ui, _t: &crate::i18n::I18n, _back: Option<u32>, _next: Option<u32>) -> Option<u32> {
-    None
 }
 
 /// Conținut centrat cu lățime maximă (echivalentul `max-w-* mx-auto`). Lățimea e „fluidă”:
@@ -654,5 +663,25 @@ mod a11y_tests {
         input.type_text("abc");
         h.run();
         assert!(h.query_by_label_contains("Introdu un număr").is_some(), "lipsește mesajul de eroare lângă câmp");
+    }
+
+    #[test]
+    fn negative_numbers_are_refused_only_where_they_make_no_sense() {
+        for (signed, expected) in [(false, 7.0), (true, -5.0)] {
+            let mut h = Harness::new_ui_state(
+                |ui, v: &mut f64| {
+                    super::labelled_number(ui, "Locuitori", v, None, None, signed);
+                },
+                7.0_f64,
+            );
+            let input = h.get_by_role(egui::accesskit::Role::TextInput);
+            input.focus();
+            h.run();
+            h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            h.get_by_role(egui::accesskit::Role::TextInput).type_text("-5");
+            h.run();
+            assert_eq!(*h.state(), expected);
+            assert_eq!(h.query_by_label_contains("negativă").is_some(), !signed);
+        }
     }
 }

@@ -16,6 +16,8 @@ pub const TRENCH_SAND_ABOVE: f64 = 0.15;
 #[derive(Debug, Clone, Serialize)]
 pub struct QuantityItem {
     pub nr: usize,
+    /// Identificator stabil al articolului (nu depinde de limbă sau de cantități).
+    pub key: String,
     pub categorie: String,
     pub denumire: String,
     pub um: String,
@@ -96,9 +98,9 @@ pub fn build(p: &ProjectData, secs: &[NetworkSection], reservoir: Option<&Reserv
     };
 
     let mut items: Vec<QuantityItem> = Vec::new();
-    let mut push = |cat: &str, den: String, um: &str, q: f64, obs: String| {
+    let mut push = |key: &str, cat: &str, den: String, um: &str, q: f64, obs: String| {
         if q > 0.0 {
-            items.push(QuantityItem { nr: items.len() + 1, categorie: cat.into(), denumire: den, um: um.into(), cantitate: round(q, 2), observatii: obs });
+            items.push(QuantityItem { nr: items.len() + 1, key: key.into(), categorie: cat.into(), denumire: den, um: um.into(), cantitate: round(q, 2), observatii: obs });
         }
     };
     let c_ter = t("export.qty.catEarthworks", &[]);
@@ -106,21 +108,28 @@ pub fn build(p: &ProjectData, secs: &[NetworkSection], reservoir: Option<&Reserv
     let c_eq = t("export.qty.catEquipment", &[]);
     let c_test = t("export.qty.catTests", &[]);
     let fmt2 = |v: f64| format!("{v}");
-    push(&c_ter, t("export.qty.trenchExcavation", &[]), "m³", trench.sapatura, t("export.qty.trenchNote", &[("b", &fmt2(trench.latime_medie)), ("h", &fmt2(trench.adancime_medie))]));
-    push(&c_ter, t("export.qty.sandBedding", &[]), "m³", trench.nisip, String::new());
-    push(&c_ter, t("export.qty.backfill", &[]), "m³", trench.umplutura, String::new());
+    push(
+        "trenchExcavation",
+        &c_ter,
+        t("export.qty.trenchExcavation", &[]),
+        "m³",
+        trench.sapatura,
+        t("export.qty.trenchNote", &[("b", &fmt2(trench.latime_medie)), ("h", &fmt2(trench.adancime_medie))]),
+    );
+    push("sandBedding", &c_ter, t("export.qty.sandBedding", &[]), "m³", trench.nisip, String::new());
+    push("backfill", &c_ter, t("export.qty.backfill", &[]), "m³", trench.umplutura, String::new());
     for g in &pipes {
         let den = if g.de > 0.0 { t("export.qty.pipe", &[("de", &fmt2(g.de))]) } else { t("export.qty.pipeUnsized", &[]) };
-        push(&c_pipe, den, "m", g.lungime, g.tronsoane.clone());
+        push(&format!("pipe:{}", g.de), &c_pipe, den, "m", g.lungime, g.tronsoane.clone());
     }
-    push(&c_pipe, t("export.qty.warningTape", &[]), "m", total_length, String::new());
-    push(&c_eq, t("export.qty.hydrant", &[]), "buc", n_hyd, String::new());
-    push(&c_eq, t("export.qty.caminGrav", &[]), "buc", count(SchemaKind::CaminGrav), String::new());
-    push(&c_eq, t("export.qty.caminAer", &[]), "buc", count(SchemaKind::CaminAer), String::new());
+    push("warningTape", &c_pipe, t("export.qty.warningTape", &[]), "m", total_length, String::new());
+    push("hydrant", &c_eq, t("export.qty.hydrant", &[]), "buc", n_hyd, String::new());
+    push("caminGrav", &c_eq, t("export.qty.caminGrav", &[]), "buc", count(SchemaKind::CaminGrav), String::new());
+    push("caminAer", &c_eq, t("export.qty.caminAer", &[]), "buc", count(SchemaKind::CaminAer), String::new());
     if let Some(r) = reservoir.filter(|r| r.v_total > 0.0) {
-        push(&c_eq, t("export.qty.reservoir", &[("v", &fmt2(r.v_total.ceil()))]), "buc", 1.0, format!("{} / {}", p.reservoir.forma, p.reservoir.material));
+        push("reservoir", &c_eq, t("export.qty.reservoir", &[("v", &fmt2(r.v_total.ceil()))]), "buc", 1.0, format!("{} / {}", p.reservoir.forma, p.reservoir.material));
     }
-    push(&c_test, t("export.qty.pressureTest", &[]), "m", total_length, String::new());
-    push(&c_test, t("export.qty.disinfection", &[]), "m", total_length, String::new());
+    push("pressureTest", &c_test, t("export.qty.pressureTest", &[]), "m", total_length, String::new());
+    push("disinfection", &c_test, t("export.qty.disinfection", &[]), "m", total_length, String::new());
     Quantities { items, pipes, total_length, trench }
 }

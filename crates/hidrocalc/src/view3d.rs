@@ -119,19 +119,26 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
     // Conducte: sub pământ (stratul 0), tuburi împărțite în bucăți pentru sortare
     for p in &scene.pipes {
         let mut s3 = Scene3 { layer: 0, ..Default::default() };
-        let (a, b) = (f3(p.start), f3(p.end));
         let col = p.color.as_deref().and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).filter(|c| *c != 0x1A1A1A).map(rgb).unwrap_or(rgb(0x2563EB));
-        let len = m3::dot(m3::sub(b, a), m3::sub(b, a)).sqrt();
-        let n = ((len / (span / 40.0)).ceil() as usize).clamp(1, 40);
-        for k in 0..n {
-            let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
-            s3.cylinder(lerp(a, b, t0), lerp(a, b, t1), pipe_r(p.d_ext), pipe_r(p.d_ext), 10, col, 1.0, k == 0 || k == n - 1);
+        for seg in p.axis.windows(2) {
+            let (a, b) = (f3(seg[0]), f3(seg[1]));
+            let len = m3::dot(m3::sub(b, a), m3::sub(b, a)).sqrt();
+            let n = ((len / (span / 40.0)).ceil() as usize).clamp(1, 40);
+            for k in 0..n {
+                let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+                s3.cylinder(lerp(a, b, t0), lerp(a, b, t1), pipe_r(p.d_ext), pipe_r(p.d_ext), 10, col, 1.0, k == 0 || k == n - 1);
+            }
         }
         // verticalele de la capete (sub pământ) și urma pe sol (deasupra)
-        s3.line(f3(p.ground_start), a, Color32::from_rgb(0x78, 0x71, 0x6C), 1.0, false);
-        s3.line(f3(p.ground_end), b, Color32::from_rgb(0x78, 0x71, 0x6C), 1.0, false);
+        for (g, a) in [(p.ground.first(), p.axis.first()), (p.ground.last(), p.axis.last())] {
+            if let (Some(g), Some(a)) = (g, a) {
+                s3.line(f3(*g), f3(*a), Color32::from_rgb(0x78, 0x71, 0x6C), 1.0, false);
+            }
+        }
         s3.layer = 2;
-        s3.line(f3(p.ground_start), f3(p.ground_end), Color32::from_rgb(0xA1, 0x62, 0x07), 1.5, true);
+        for seg in p.ground.windows(2) {
+            s3.line(f3(seg[0]), f3(seg[1]), Color32::from_rgb(0xA1, 0x62, 0x07), 1.5, true);
+        }
         groups.push((format!("Conducta {}", p.label), s3));
     }
 
@@ -326,8 +333,7 @@ impl View3D {
             see(t.max_h);
         }
         for pipe in &flat.pipes {
-            see(pipe.ground_start[1]);
-            see(pipe.ground_end[1]);
+            pipe.ground.iter().for_each(|g| see(g[1]));
         }
         let relief = hi - lo;
         if !relief.is_finite() || relief < 0.05 || flat.span <= 0.0 {
@@ -353,17 +359,14 @@ impl View3D {
                 offer(s.distance(cursor) - 6.0, n.ground);
             }
         }
-        for p in &scene.pipes {
-            let (Some((a, _)), Some((b, _))) = (cam.project(f3(p.ground_start)), cam.project(f3(p.ground_end))) else { continue };
+        for seg in scene.pipes.iter().flat_map(|p| p.ground.windows(2)) {
+            let (g0, g1) = (seg[0], seg[1]);
+            let (Some((a, _)), Some((b, _))) = (cam.project(f3(g0)), cam.project(f3(g1))) else { continue };
             let ab = b - a;
             let len2 = ab.length_sq();
             let t = if len2 < 1e-6 { 0.0 } else { ((cursor - a).dot(ab) / len2).clamp(0.0, 1.0) };
             let d = (a + ab * t).distance(cursor);
-            let at = [
-                p.ground_start[0] + (p.ground_end[0] - p.ground_start[0]) * t as f64,
-                p.ground_start[1] + (p.ground_end[1] - p.ground_start[1]) * t as f64,
-                p.ground_start[2] + (p.ground_end[2] - p.ground_start[2]) * t as f64,
-            ];
+            let at = [0, 1, 2].map(|k| g0[k] + (g1[k] - g0[k]) * t as f64);
             offer(d, at);
         }
         best.map(|(_, at)| at)
@@ -372,9 +375,6 @@ impl View3D {
     /// Modelul 3D curent (cu exagerarea verticală și adâncimea setate în vedere) în formatul cerut.
     pub fn model_bytes(p: &ProjectData, format: crate::export3d::ModelFormat) -> Result<Vec<u8>, String> {
         let scene = Self::scene(p);
-        if p.network_schema.is_empty() {
-            return Err("schema e goală".into());
-        }
         crate::export3d::export(&model_groups(&scene), format)
     }
 
@@ -437,7 +437,6 @@ impl View3D {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click_and_drag());
         self.last_rect = rect;
         self.interact(ui, &resp, &scene);
-        w::focus_ring(ui, &resp, 10);
         w::describe(&resp, egui::Role::Canvas, t.t("view3d.a11yLabel"));
         let painter = ui.painter_at(rect);
         if p.network_schema.is_empty() {
@@ -604,7 +603,9 @@ impl View3D {
         // Etichete (deasupra scenei, ca elementele Html din React)
         if self.labels {
             for p in &scene.pipes {
-                let m = [(p.ground_start[0] + p.ground_end[0]) / 2.0, (p.ground_start[1] + p.ground_end[1]) / 2.0, (p.ground_start[2] + p.ground_end[2]) / 2.0];
+                // Eticheta stă la mijlocul segmentului din mijloc.
+                let Some(seg) = p.ground.windows(2).nth((p.ground.len() - 1) / 2) else { continue };
+                let m = [0, 1, 2].map(|k| (seg[0][k] + seg[1][k]) / 2.0);
                 if let Some((s, _)) = cam.project(f3(m)) {
                     let txt = if p.d_ext > 0.0 { format!("{} · De {} · {:.1} m", p.label, p.d_ext, p.length_m) } else { format!("{} · {:.1} m", p.label, p.length_m) };
                     label(painter, s, &txt, Color32::from_black_alpha(178), Color32::WHITE);

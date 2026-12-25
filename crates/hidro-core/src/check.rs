@@ -5,6 +5,7 @@ use crate::calculations::network::NetworkSection;
 use crate::calculations::pressure::{calculate_nodal_pressures, NodePressure, SectionInput};
 use crate::model::ProjectData;
 use crate::pipeline::{simultaneous_fires, ProjectResults};
+use crate::schema::unconnected_sections;
 use std::collections::HashMap;
 
 /// Metri coloană de apă într-un bar.
@@ -50,6 +51,8 @@ pub struct NetworkCheck {
     pub critical: Option<CriticalPath>,
     /// Tronsoanele pentru care catalogul nu are un diametru destul de mare.
     pub oversized: Vec<String>,
+    /// Tronsoanele din desen care nu sunt legate de rezervor.
+    pub unconnected: Vec<String>,
     /// Pasul Rezervor e completat; altfel presiunile nu se pot calcula.
     pub reservoir_ready: bool,
     /// Debitul care intră în rețea și cel necesar (Q_dim) [l/s].
@@ -81,7 +84,7 @@ impl NetworkCheck {
 
     /// Nicio problemă și nimic neverificat.
     pub fn all_ok(&self) -> bool {
-        self.nodes.iter().all(|n| n.ok() == Some(true)) && self.oversized.is_empty() && self.balance() == FlowBalance::Ok && self.hydrants >= self.fires
+        self.nodes.iter().all(|n| n.ok() == Some(true)) && self.oversized.is_empty() && self.unconnected.is_empty() && self.balance() == FlowBalance::Ok && self.hydrants >= self.fires
     }
 }
 
@@ -128,6 +131,7 @@ pub fn check_network(p: &ProjectData, res: &ProjectResults) -> NetworkCheck {
         critical: critical_path(secs, &nodes),
         nodes,
         oversized: secs.iter().filter(|s| s.is_oversized()).map(|s| s.name.clone()).collect(),
+        unconnected: unconnected_sections(&p.network_schema, secs),
         reservoir_ready,
         q_in: secs.iter().filter(is_root).map(|s| s.q_i).sum(),
         q_needed: res.design_flows.q_dim_network / 3.6,

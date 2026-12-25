@@ -214,13 +214,18 @@ pub fn build_sections_from_schema(schema: &[SchemaElement], existing: &[NetworkS
                 }
             }
         }
-        // Desenul are prioritate; fără conexiune în desen rămâne părintele ales manual.
-        if parent.is_some() {
-            sections[i].parent_section_id = parent;
+        // Desenul are prioritate; fără conexiune în desen rămâne doar părintele ales manual.
+        let s = &mut sections[i];
+        if parent.is_some() || (s.drawn_parent.is_some() && s.drawn_parent == s.parent_section_id) {
+            s.parent_section_id = parent.clone();
         }
+        s.drawn_parent = parent;
         let end = tronson_end(tr);
         let drawn_hydrant = nodes.iter().any(|n| n.kind == SchemaKind::Hidrant && connection_points(n).iter().any(|&p| dist(p, end) < CONNECT_TOLERANCE));
-        sections[i].has_hydrant |= drawn_hydrant;
+        if drawn_hydrant || s.drawn_hydrant {
+            s.has_hydrant = drawn_hydrant;
+        }
+        s.drawn_hydrant = drawn_hydrant;
     }
 
     // 3) subsistemele: tronsonul din schema principală care ajunge la un port al subsistemului
@@ -233,6 +238,7 @@ pub fn build_sections_from_schema(schema: &[SchemaElement], existing: &[NetworkS
         for (i, (_, g)) in tronsoane.iter().enumerate() {
             if *g == group && sections[i].parent_section_id.is_none() {
                 sections[i].parent_section_id = Some(ids[feeder].clone());
+                sections[i].drawn_parent = Some(ids[feeder].clone());
             }
         }
     }
@@ -246,8 +252,86 @@ pub fn build_sections_from_schema(schema: &[SchemaElement], existing: &[NetworkS
     }
     sections.sort_by_key(|s| order.iter().position(|g| g == s.group.as_deref().unwrap_or("")).unwrap_or(usize::MAX));
     // Tronsoanele care nu sunt în desen se păstrează (fără legătură cu desenul).
-    sections.extend(existing.iter().filter(|s| !matched.contains(&s.id)).map(|s| NetworkSection { schema_id: None, ..s.clone() }));
+    sections.extend(existing.iter().filter(|s| !matched.contains(&s.id)).map(|s| NetworkSection { schema_id: None, drawn_parent: None, drawn_hydrant: false, ..s.clone() }));
     sections
+}
+
+/// Desenul s-a schimbat de la ultimul import în tabel (tronsoane noi sau șterse, lungimi,
+/// legături ori hidranți). Tabelele completate doar manual nu se compară cu desenul.
+pub fn table_is_stale(schema: &[SchemaElement], sections: &[NetworkSection], scale_ratio: f64) -> bool {
+    if sections.iter().all(|s| s.schema_id.is_none()) {
+        return false;
+    }
+    let drawn: std::collections::HashSet<String> = flatten_with_group(schema).into_iter().filter(|(e, _)| e.kind == SchemaKind::Tronson).map(|(e, _)| e.id.clone()).collect();
+    let linked: std::collections::HashSet<String> = sections.iter().filter_map(|s| s.schema_id.clone()).collect();
+    if drawn != linked {
+        return true;
+    }
+    let fresh = build_sections_from_schema(schema, sections, scale_ratio, String::new);
+    sections.iter().filter(|s| s.schema_id.is_some()).any(|s| {
+        fresh
+            .iter()
+            .find(|f| f.id == s.id)
+            .is_none_or(|f| (f.length - s.length).abs() > 0.05 || f.has_hydrant != s.has_hydrant || (f.drawn_parent != s.drawn_parent && f.parent_section_id != s.parent_section_id))
+    })
+}
+
+/// Tronsoanele din desen fără tronson în amonte, care nici nu pornesc de la un rezervor sau o
+/// sursă. Calculul le consideră legate direct la rezervor, deci trebuie semnalate. Fără niciun
+/// rezervor desenat, un singur punct de plecare e în regulă.
+pub fn unconnected_sections(schema: &[SchemaElement], sections: &[NetworkSection]) -> Vec<String> {
+    let ids: std::collections::HashSet<&str> = sections.iter().map(|s| s.id.as_str()).collect();
+    let all = flatten_with_group(schema);
+    let sources: Vec<&(&SchemaElement, String)> = all.iter().filter(|(e, _)| matches!(e.kind, SchemaKind::Rezervor | SchemaKind::Sursa)).collect();
+    let near_box = |e: &SchemaElement, x: f64, y: f64| {
+        let (w, h) = (e.w.unwrap_or(BOX_W), e.h.unwrap_or(BOX_H));
+        let dx = ((x - e.x).abs() - w / 2.0).max(0.0);
+        let dy = (y - e.y).max(e.y - h - y).max(0.0);
+        dx.hypot(dy) <= 2.0 * CONNECT_TOLERANCE
+    };
+    let roots: Vec<(&NetworkSection, bool)> = sections
+        .iter()
+        .filter(|s| s.parent_section_id.as_deref().is_none_or(|p| !ids.contains(p)))
+        .filter_map(|s| {
+            let (el, group) = all.iter().find(|(e, _)| s.schema_id.as_deref() == Some(e.id.as_str()))?;
+            Some((s, sources.iter().any(|(src, g)| g == group && near_box(src, el.x, el.y))))
+        })
+        .collect();
+    if sources.is_empty() && roots.len() <= 1 {
+        return Vec::new();
+    }
+    roots.into_iter().filter(|(_, fed)| !fed).map(|(s, _)| s.name.clone()).collect()
+}
+
+/// Mărește sau micșorează tot desenul de `f` ori față de punctul (cx, cy). Subsistemele au
+/// propriul plan, deci conținutul lor se scalează față de originea lui.
+pub fn scale_drawing(schema: &mut [SchemaElement], f: f64, cx: f64, cy: f64) {
+    for e in schema {
+        let map = |x: f64, y: f64| (cx + (x - cx) * f, cy + (y - cy) * f);
+        let bends: Vec<(f64, f64)> = e.bends().into_iter().map(|(x, y)| map(x, y)).collect();
+        e.set_bends(&bends);
+        if let (Some(x2), Some(y2)) = (e.x2, e.y2) {
+            let (x, y) = map(x2, y2);
+            (e.x2, e.y2) = (Some(x), Some(y));
+        }
+        (e.x, e.y) = map(e.x, e.y);
+        // Simbolurile cresc odată cu desenul, ca punctele lor de legătură să rămână pe conducte.
+        match e.kind {
+            SchemaKind::Rezervor | SchemaKind::Sursa => {
+                e.w = Some(e.w.unwrap_or(BOX_W) * f);
+                e.h = Some(e.h.unwrap_or(BOX_H) * f);
+            }
+            SchemaKind::Subsistem => {
+                e.w = Some(e.w.unwrap_or(SUB_W) * f);
+                e.h = Some(e.h.unwrap_or(SUB_H) * f);
+            }
+            SchemaKind::Hidrant | SchemaKind::CaminGrav | SchemaKind::CaminAer => e.r = Some(e.r.unwrap_or(CIRCLE_R) * f),
+            SchemaKind::Tronson | SchemaKind::Text => {}
+        }
+        if let Some(ch) = &mut e.children {
+            scale_drawing(ch, f, 0.0, 0.0);
+        }
+    }
 }
 
 /// Setează `overrideLength` pe tronsonul din desen legat de un tronson de calcul: după
@@ -331,6 +415,51 @@ mod tests {
         let after = build_sections_from_schema(&schema[..1], &again, 1000.0, &mut id);
         assert_eq!(after.len(), 3);
         assert!(after.iter().any(|s| s.name == "Ramura B" && s.schema_id.is_none()));
+    }
+
+    #[test]
+    fn what_disappears_from_the_drawing_disappears_from_the_table() {
+        let hydrant = SchemaElement { id: "h".into(), kind: SchemaKind::Hidrant, x: 1510.0, y: 0.0, ..Default::default() };
+        let mut schema = vec![tr("a", "Tr1", (0.0, 0.0), (1000.0, 0.0)), tr("b", "Tr2", (1000.0, 0.0), (1500.0, 0.0)), hydrant];
+        let mut n = 0;
+        let mut id = || {
+            n += 1;
+            format!("id{n}")
+        };
+        let secs = build_sections_from_schema(&schema, &[], 1000.0, &mut id);
+        assert!(secs[1].has_hydrant && !table_is_stale(&schema, &secs, 1000.0));
+        assert!(unconnected_sections(&schema, &secs).is_empty());
+
+        // Fără hidrant și cu Tr2 mutat departe: tabelul e vechi, iar reimportul le scoate pe ambele.
+        schema.pop();
+        (schema[1].y, schema[1].y2) = (900.0, Some(900.0));
+        assert!(table_is_stale(&schema, &secs, 1000.0));
+        let mut again = build_sections_from_schema(&schema, &secs, 1000.0, &mut id);
+        assert_eq!((again[1].has_hydrant, again[1].parent_section_id.as_deref()), (false, None));
+        assert!(!table_is_stale(&schema, &again, 1000.0));
+        assert_eq!(unconnected_sections(&schema, &again), ["Tr1", "Tr2"], "două începuturi și niciun rezervor");
+        schema.push(SchemaElement { id: "r".into(), kind: SchemaKind::Rezervor, x: 0.0, y: 0.0, ..Default::default() });
+        assert_eq!(unconnected_sections(&schema, &again), ["Tr2"]);
+
+        // Ce alege utilizatorul rămâne.
+        again[1].parent_section_id = Some("id1".into());
+        again[1].has_hydrant = true;
+        assert!(!table_is_stale(&schema, &again, 1000.0));
+        let kept = build_sections_from_schema(&schema, &again, 1000.0, &mut id);
+        assert_eq!((kept[1].has_hydrant, kept[1].parent_section_id.as_deref()), (true, Some("id1")));
+    }
+
+    #[test]
+    fn scaling_the_drawing_with_the_scale_keeps_lengths_and_connections() {
+        let mut bent = tr("a", "Tr1", (0.0, 0.0), (1000.0, 0.0));
+        bent.set_bends(&[(500.0, 300.0)]);
+        let mut schema = vec![bent, SchemaElement { id: "h".into(), kind: SchemaKind::Hidrant, x: 1010.0, y: 0.0, ..Default::default() }, tr("b", "Tr2", (1020.0, 0.0), (1500.0, 0.0))];
+        let before = build_sections_from_schema(&schema, &[], 1000.0, String::new);
+        scale_drawing(&mut schema, 10.0, 200.0, 50.0); // 1:1000 → 1:100
+        let after = build_sections_from_schema(&schema, &[], 100.0, String::new);
+        for (a, b) in before.iter().zip(&after) {
+            assert_eq!((a.length, a.has_hydrant, a.parent_section_id.is_some()), (b.length, b.has_hydrant, b.parent_section_id.is_some()));
+        }
     }
 
     #[test]

@@ -8,8 +8,9 @@ use hidro_core::defaults::{institution_default, INSTITUTION_DEFAULTS, UNIT_TYPE_
 use hidro_core::model::{ProjectData, PublicConsumer};
 use hidro_core::pipeline::ProjectResults;
 
-/// Afișează pasul curent; întoarce pasul spre care s-a navigat (Înapoi/Următorul).
+/// Afișează pasul curent; întoarce pasul cerut din conținut (ex. „Mergi la Rețea”).
 pub fn show(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net: &mut NetworkUi) -> Option<u32> {
+    let mut go = None;
     match p.current_step {
         1 => step1(ui, t, p),
         2 => step2(ui, t, p),
@@ -19,8 +20,9 @@ pub fn show(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net:
         6 => step6(ui, t, p, r),
         7 => step7(ui, t, p, r),
         8 => crate::network_ui::step8(ui, t, p, r, net),
-        _ => crate::network_ui::step9(ui, t, p, r, net),
+        _ => go = crate::network_ui::step9(ui, t, p, r, net),
     }
+    go
 }
 
 fn opts(t: &I18n, prefix: &str, items: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -29,7 +31,7 @@ fn opts(t: &I18n, prefix: &str, items: &[(&str, &str)]) -> Vec<(String, String)>
 
 // ─── Pasul 1 ────────────────────────────────────────────────────────────────
 
-fn step1(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
+fn step1(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
     w::centered(ui, 720.0, |ui| {
         w::step_header(ui, t.t("step1.title"), t.t("step1.subtitle"));
         let g = &mut p.general;
@@ -56,13 +58,12 @@ fn step1(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
                 w::combo(&mut c[1], t.t("step1.waterSource"), &mut g.water_source, &sources);
             });
         });
-        w::step_nav(ui, t, None, Some(2))
     })
 }
 
 // ─── Pasul 2 ────────────────────────────────────────────────────────────────
 
-fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
+fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
     let pl = pal(ui);
     w::centered(ui, 1040.0, |ui| {
         w::step_header(ui, t.t("step2.title"), t.t("step2.subtitle"));
@@ -71,7 +72,7 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
             w::section_title(ui, t.t("step2.sectionA"));
             ui.columns(4, |col| {
                 w::num_field(&mut col[0], t.t("step2.inhabitants"), &mut c.inhabitants, None, None);
-                w::num_field(
+                w::num_field_signed(
                     &mut col[1],
                     t.t("step2.growthRate"),
                     &mut c.growth_rate,
@@ -122,7 +123,7 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
                 ui.add_space(14.0);
                 return;
             }
-            let kinds: Vec<(String, String)> = INSTITUTION_DEFAULTS.iter().map(|i| (i.kind.to_string(), i.kind.to_string())).collect();
+            let kinds: Vec<(String, String)> = INSTITUTION_DEFAULTS.iter().map(|i| (i.kind.to_string(), t.tip(i.kind).to_string())).collect();
             let mut remove = None;
             // Tabelul lat se derulează orizontal în propriul card (nu iese din fereastră).
             let table = egui::ScrollArea::horizontal().id_salt("public_consumers_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).auto_shrink([false, true]);
@@ -149,7 +150,7 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
                             if w::combo_input(ui, id.with("type"), &mut kind, &kinds, 185.0) {
                                 pc.kind = kind;
                                 if let Some(d) = institution_default(&pc.kind) {
-                                    pc.unit_type = d.unit_type.into();
+                                    pc.unit_type = t.tip(d.unit_type).into();
                                     pc.q_specific = d.q_specific;
                                     pc.hours_per_day = d.hours_per_day;
                                     pc.kor = d.kor;
@@ -165,8 +166,8 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
                             ui.add(egui::TextEdit::singleline(&mut pc.unit_type).hint_text(t.t("step2.consumerTypePlaceholder")).desired_width(110.0));
                             ui.menu_button("▾", |ui| {
                                 for u in UNIT_TYPE_PRESETS {
-                                    if ui.button(*u).clicked() {
-                                        pc.unit_type = (*u).into();
+                                    if ui.button(t.tip(u)).clicked() {
+                                        pc.unit_type = t.tip(u).into();
                                         ui.close();
                                     }
                                 }
@@ -190,14 +191,13 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<u32> {
                 c.public_consumers.remove(i);
             }
         });
-        w::step_nav(ui, t, Some(1), Some(3))
     })
 }
 
 fn num_cell(ui: &mut Ui, id: egui::Id, v: &mut f64, width: f32) {
     ui.scope(|ui| {
         ui.set_width(width);
-        w::num_input(ui, id, v, 0.0);
+        w::num_input(ui, id, v);
     });
 }
 
@@ -210,7 +210,7 @@ fn constants_column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Option<u32> {
+fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
     let pl = pal(ui);
     w::centered(ui, 1080.0, |ui| {
         w::step_header(ui, t.t("step3.title"), t.t("step3.subtitle"));
@@ -276,13 +276,12 @@ fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
                 );
             });
         });
-        w::step_nav(ui, t, Some(2), Some(4))
     })
 }
 
 // ─── Pasul 4 ────────────────────────────────────────────────────────────────
 
-fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Option<u32> {
+fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
     w::centered(ui, 1000.0, |ui| {
         w::step_header(ui, t.t("step4.title"), t.t("step4.subtitle"));
         let k = &mut p.water_demand_coefficients;
@@ -327,13 +326,12 @@ fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
                 });
             });
         });
-        w::step_nav(ui, t, Some(3), Some(5))
     })
 }
 
 // ─── Pasul 5 ────────────────────────────────────────────────────────────────
 
-fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Option<u32> {
+fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
     w::centered(ui, 960.0, |ui| {
         w::step_header(ui, t.t("step5.title"), t.t("step5.subtitle"));
         let h = &mut p.hydrants;
@@ -365,7 +363,7 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
         );
         ui.add_space(12.0);
         let nf = |ui: &mut Ui, label: String, v: &mut f64, unit: Option<&str>, tip: Option<&str>| {
-            w::num_field_reserved(ui, &label, v, unit, tip, 52.0);
+            w::num_field(ui, &label, v, unit, tip);
         };
         w::card(ui, |ui| {
             w::section_title(ui, &format!("{}  ·  sursă V_RI", t.t("step5.exterior")));
@@ -435,13 +433,12 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
                 );
             });
         });
-        w::step_nav(ui, t, Some(4), Some(6))
     })
 }
 
 // ─── Pasul 6 ────────────────────────────────────────────────────────────────
 
-fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Option<u32> {
+fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
     let pl = pal(ui);
     w::centered(ui, 860.0, |ui| {
         w::step_header(ui, t.t("step6.title"), t.t("step6.subtitle"));
@@ -510,13 +507,12 @@ fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
             });
             ui.add_space(12.0);
         }
-        w::step_nav(ui, t, Some(5), Some(7))
     })
 }
 
 // ─── Pasul 7 ────────────────────────────────────────────────────────────────
 
-fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Option<u32> {
+fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
     let pl = pal(ui);
     let total_len = p.total_network_length();
     w::centered(ui, 900.0, |ui| {
@@ -529,7 +525,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.cotesGeometrie"));
             ui.columns(3, |c| {
-                w::num_field(
+                w::num_field_signed(
                     &mut c[0],
                     t.t("step7.cotaTopo"),
                     &mut rz.cota_teren,
@@ -694,6 +690,5 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
             ui.add_space(6.0);
             w::formula(ui, &[format!("V_rez = {} + {} + {} = {} m³", w::fmt(rr.v_compensation, 3), w::fmt(rr.v_fire_reserve, 3), w::fmt(rr.v_emergency.max(0.0), 3), w::fmt(rr.v_total, 3))]);
         });
-        w::step_nav(ui, t, Some(6), Some(8))
     })
 }

@@ -146,7 +146,7 @@ fn override_cell(ui: &mut Ui, id: egui::Id, ov: &mut Option<f64>, computed: f64,
     if resp.changed() {
         if buf.trim().is_empty() {
             *ov = None;
-        } else if let Some(v) = w::parse_decimal(&buf) {
+        } else if let Some(v) = w::parse_decimal(&buf).filter(|v| *v >= 0.0) {
             *ov = Some(v);
         }
     }
@@ -272,7 +272,7 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
                     ui.scope(|ui| {
                         ui.set_min_width(74.0);
                         ui.set_max_width(74.0);
-                        w::num_input(ui, id.with("l"), &mut s.length, 0.0);
+                        w::num_input(ui, id.with("l"), &mut s.length);
                     });
                     if s.length != before {
                         length_changes.push((s.schema_id.clone(), s.name.clone(), s.length));
@@ -429,9 +429,8 @@ pub fn step8_bar(ui: &mut Ui, t: &I18n, st: &mut NetworkUi) {
     ui.add_space(4.0);
 }
 
-pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st: &mut NetworkUi) -> Option<u32> {
+pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st: &mut NetworkUi) {
     let pl = pal(ui);
-    let mut go = None;
     let title = t.list("steps.names").get(7).cloned().unwrap_or_default();
     w::step_header(ui, title, t.t("native.step8Subtitle"));
 
@@ -517,6 +516,10 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
                 w::alert(ui, &error_text(t, e), true);
                 ui.add_space(6.0);
             }
+            if schema::table_is_stale(&p.network_schema, &p.network_sections, crate::canvas::scale_ratio(p)) {
+                w::alert(ui, t.t("check.tableStale"), false);
+                ui.add_space(6.0);
+            }
             let has_sel = st.selected.is_some();
             ui.horizontal_top(|ui| {
                 let table_w = if has_sel { ui.available_width() - 280.0 } else { ui.available_width() };
@@ -576,10 +579,6 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
             }
         }
     }
-    if let Some(g) = w::step_nav(ui, t, Some(7), Some(9)) {
-        go = Some(g);
-    }
-    go
 }
 
 pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net: &mut NetworkUi) -> Option<u32> {
@@ -690,7 +689,7 @@ pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net
         crate::estimate::variants_card(ui, t, p, r, &mut net.variant_name);
         ui.add_space(10.0);
         export_panel(ui, t, p, net);
-        w::step_nav(ui, t, Some(8), None)
+        None
     })
 }
 

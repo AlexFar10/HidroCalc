@@ -17,7 +17,10 @@ const TOPO_COLOR: Color32 = Color32::from_rgb(0x4E, 0x8F, 0x6E);
 // ─── Setări din `networkCanvasSettings` ──────────────────────────────────────
 
 pub fn anchor(p: &ProjectData) -> Option<MapAnchor> {
-    p.network_canvas_settings.map_anchor
+    let mut a = p.network_canvas_settings.map_anchor?;
+    // Nivelul de zoom decurge din scara curentă; cel salvat poate fi de la altă scară.
+    a.tile_zoom = compute_tile_zoom(a.lat, crate::canvas::scale_ratio(p));
+    Some(a)
 }
 pub fn rotation(p: &ProjectData) -> f64 {
     p.network_canvas_settings.get("mapRotation").and_then(Value::as_f64).unwrap_or(0.0)
@@ -47,6 +50,29 @@ pub fn map_view(p: &ProjectData, live: View) -> View {
         }
     }
     v
+}
+
+/// Schimbă scara desenului. Cu harta ancorată, desenul se redimensionează față de ancoră, ca
+/// tronsoanele să rămână pe străzile lor și cu aceleași lungimi; întoarce vederea care arată
+/// la fel ca înainte. Fără hartă se schimbă doar scara (deci lungimile din desen).
+pub fn change_scale(p: &mut ProjectData, new: f64, live: View) -> Option<View> {
+    let old = crate::canvas::scale_ratio(p);
+    set(p, "scaleRatio", json!(new));
+    let a = anchor(p)?;
+    p.network_canvas_settings.map_anchor = Some(a);
+    let f = old / new;
+    hidro_core::schema::scale_drawing(&mut p.network_schema, f, a.world_x, a.world_y);
+    let center = Vec2::new(a.world_x as f32, a.world_y as f32);
+    let moved = |zoom: f32, pan: Vec2| (zoom / f as f32, pan + center * (zoom - zoom / f as f32));
+    if let Some(ls) = p.network_canvas_settings.get("mapLockedState") {
+        let n = |v: &Value| v.as_f64().map(|x| x as f32);
+        if let (Some(z), Some(x), Some(y)) = (n(&ls["zoom"]), n(&ls["pan"]["x"]), n(&ls["pan"]["y"])) {
+            let (z, pan) = moved(z, Vec2::new(x, y));
+            set(p, "mapLockedState", json!({ "zoom": z, "pan": { "x": pan.x, "y": pan.y } }));
+        }
+    }
+    let (zoom, pan) = moved(live.zoom, live.pan);
+    Some(View { zoom, pan, ..live })
 }
 
 pub fn auto_terrain(p: &ProjectData) -> bool {
@@ -530,6 +556,34 @@ mod tests {
     #[test]
     fn url_encoding() {
         assert_eq!(super::url_encode("Cluj-Napoca, România"), "Cluj-Napoca%2C%20Rom%C3%A2nia");
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+    use hidro_core::geo::world_to_latlng;
+    use hidro_core::model::{SchemaElement, SchemaKind};
+    use hidro_core::schema::meters_per_px;
+
+    #[test]
+    fn changing_the_scale_keeps_the_network_on_the_map() {
+        let mut p = ProjectData::default();
+        // tile_zoom greșit, ca în proiectele salvate la 1:500 de versiunile vechi
+        p.network_canvas_settings.map_anchor = Some(MapAnchor { lat: 45.75, lng: 21.23, world_x: 100.0, world_y: 50.0, tile_zoom: 19.0 });
+        p.network_schema = vec![SchemaElement { kind: SchemaKind::Tronson, x: 0.0, y: 0.0, x2: Some(400.0), y2: Some(300.0), ..Default::default() }];
+        let state = |p: &ProjectData, v: View| {
+            let e = &p.network_schema[0];
+            let end = (e.x2.unwrap(), e.y2.unwrap());
+            (world_to_latlng(end.0, end.1, &anchor(p).unwrap(), 0.0), e.path_length() * meters_per_px(crate::canvas::scale_ratio(p)), v.to_screen(end.0, end.1))
+        };
+        let live = View { origin: Pos2::ZERO, pan: Vec2::new(10.0, 20.0), zoom: 1.0 };
+        let before = state(&p, live);
+        let v = change_scale(&mut p, 200.0, live).unwrap();
+        let after = state(&p, v);
+        assert!((before.0.lat - after.0.lat).abs() < 1e-9 && (before.0.lng - after.0.lng).abs() < 1e-9);
+        assert!((before.1 - after.1).abs() < 1e-6, "lungimea nu se schimbă");
+        assert!(before.2.distance(after.2) < 0.01, "imaginea rămâne pe loc");
     }
 }
 

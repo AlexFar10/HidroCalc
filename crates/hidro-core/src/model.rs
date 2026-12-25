@@ -405,7 +405,8 @@ impl Default for ProjectData {
     }
 }
 
-/// Setările implicite ale canvas-ului (identice cu `createDefaultProject()` din aplicația React).
+/// Setările implicite ale canvas-ului (ca `createDefaultProject()` din aplicația React, dar cu
+/// lipirea capetelor pornită: fără ea, tronsoanele desenate rămân ușor nelegate).
 fn default_canvas_settings() -> Extra {
     let v = serde_json::json!({
         "scaleRatio": 1000,
@@ -413,7 +414,7 @@ fn default_canvas_settings() -> Extra {
         "gridVisible": false,
         "gridSpacing": 10,
         "snapToGrid": false,
-        "snapToEndpoints": false,
+        "snapToEndpoints": true,
         "layers": [{ "id": "default", "name": "Strat 1", "visible": true, "locked": false }],
         "activeLayerId": "default",
         "bgImageOpacity": 1,

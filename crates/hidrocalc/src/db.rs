@@ -19,6 +19,11 @@ const CREATE_TABLE: &str = "
     data        TEXT NOT NULL
   )";
 
+/// Numele sub care apar în listă proiectele fără nume.
+pub const UNNAMED: &str = "Proiect fără nume";
+/// Valoarea `user_version` după importul din aplicația veche.
+const LEGACY_IMPORTED: i64 = 1;
+
 #[derive(Debug, Clone)]
 pub struct IndexEntry {
     pub id: String,
@@ -60,16 +65,26 @@ impl Db {
         let dir = data_dir().ok_or("Directorul de date nu e disponibil")?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let db = Self::open(&dir.join("hidro.db"))?;
-        if db.count()? == 0 {
-            if let Some(legacy) = legacy_db_path().filter(|p| p.exists()) {
-                match db.import_legacy(&legacy) {
-                    Ok(n) if n > 0 => log::info!("{n} proiecte copiate din {}", legacy.display()),
-                    Ok(_) => {}
-                    Err(e) => log::warn!("Importul din baza veche a eșuat: {e}"),
-                }
+        if let Some(legacy) = legacy_db_path().filter(|p| p.exists()) {
+            match db.import_legacy_once(&legacy) {
+                Ok(n) if n > 0 => log::info!("{n} proiecte copiate din {}", legacy.display()),
+                Ok(_) => {}
+                Err(e) => log::warn!("Importul din baza veche a eșuat: {e}"),
             }
         }
         Ok(db)
+    }
+
+    /// Copiază proiectele aplicației vechi o singură dată: `user_version` ține minte că s-a
+    /// făcut, altfel proiectele șterse de utilizator ar reapărea la pornire.
+    fn import_legacy_once(&self, legacy: &Path) -> Result<usize, String> {
+        let done: i64 = self.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if done >= LEGACY_IMPORTED {
+            return Ok(0);
+        }
+        let n = if self.count()? == 0 { self.import_legacy(legacy)? } else { 0 };
+        self.conn.pragma_update(None, "user_version", LEGACY_IMPORTED).map_err(|e| e.to_string())?;
+        Ok(n)
     }
 
     pub fn open(path: &Path) -> Result<Self, String> {
@@ -122,7 +137,7 @@ impl Db {
 
     pub fn save(&self, p: &ProjectData) -> Result<(), String> {
         let json = serde_json::to_string(p).map_err(|e| e.to_string())?;
-        let name = if p.general.name.is_empty() { "Proiect fără nume" } else { &p.general.name };
+        let name = if p.general.name.is_empty() { UNNAMED } else { &p.general.name };
         let locality = if p.general.locality.is_empty() { "-" } else { &p.general.locality };
         self.conn
             .execute(
@@ -162,6 +177,22 @@ mod tests {
         assert_eq!(db.load("p1").unwrap().unwrap(), p);
         db.delete("p1").unwrap();
         assert!(db.load("p1").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deleted_legacy_projects_do_not_come_back() {
+        let dir = std::env::temp_dir().join(format!("hidrocalc-legacy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join("vechi.db");
+        Db::open(&legacy).unwrap().save(&ProjectData::new("vechi".into(), "2026-01-01T00:00:00.000Z".into(), "2026-01-01".into())).unwrap();
+        let db = Db::open(&dir.join("nou.db")).unwrap();
+        assert_eq!(db.import_legacy_once(&legacy), Ok(1));
+        db.delete("vechi").unwrap();
+        drop(db);
+        let db = Db::open(&dir.join("nou.db")).unwrap();
+        assert_eq!(db.import_legacy_once(&legacy), Ok(0));
+        assert!(db.list().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

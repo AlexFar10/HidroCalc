@@ -1,7 +1,8 @@
 {
   "a11y": {
     "invalidNumber": "Enter a number (e.g. 1.5)",
-    "skip": "Skip to content"
+    "skip": "Skip to content",
+    "negativeNumber": "The value cannot be negative"
   },
   "help": {
     "a11yTitle": "Accessibility",
@@ -109,7 +110,32 @@
     "Volumul de avarie, calculat: V_av = Q_min × (T_av − T_i) − Q_a × T_av. Sursă: NP 133.": "Emergency volume, computed: V_av = Q_min × (T_av − T_i) − Q_a × T_av. Source: NP 133.",
     "Volumul de compensare orară, calculat: V_comp = c × Q_s_zi_max. Sursă: NP 133.": "Hourly compensation volume, computed: V_comp = c × Q_s_zi_max. Source: NP 133.",
     "Vâscozitatea cinematică a apei, folosită la numărul Reynolds. La 10°C: 1.31×10⁻⁶ m²/s.": "Kinematic viscosity of water, used for the Reynolds number. At 10°C: 1.31×10⁻⁶ m²/s.",
-    "Rata anuală de creștere a populației, folosită la calculul pe perspectivă de {} ani. Sursă: NP 133.": "Annual population growth rate, used for the {} year forecast. Source: NP 133."
+    "Rata anuală de creștere a populației, folosită la calculul pe perspectivă de {} ani. Sursă: NP 133.": "Annual population growth rate, used for the {} year forecast. Source: NP 133.",
+    "Primărie": "Town hall",
+    "Școală gimnazială": "Secondary school",
+    "Liceu": "High school",
+    "Grădiniță": "Kindergarten",
+    "Café-bar": "Café bar",
+    "Farmacie": "Pharmacy",
+    "Biserică": "Church",
+    "Magazin alimentar": "Grocery store",
+    "Service auto": "Car service",
+    "Cămin cultural": "Community centre",
+    "Spital": "Hospital",
+    "Altele": "Other",
+    "angajat": "employee",
+    "angajați": "employees",
+    "elevi": "pupils",
+    "copii": "children",
+    "consumatori": "consumers",
+    "clienți": "customers",
+    "scaune": "seats",
+    "paturi": "beds",
+    "auto": "cars",
+    "enoriași": "parishioners",
+    "unități": "units",
+    "loc": "place",
+    "cap animal": "animals"
   },
   "app": {
     "dbError": "Failed to initialize database",
@@ -117,7 +143,8 @@
     "saveStateSaved": "✓ Saved",
     "saveStateSaving": "Saving…",
     "saveStateFailed": "⚠ Not saved",
-    "saveFailed": "The project could not be saved (retrying automatically)"
+    "saveFailed": "The project could not be saved (retrying automatically)",
+    "leaveUnsaved": "Your changes could NOT be saved, so the project stays open. Export it as JSON (step 9) or repeat the command to close it without saving."
   },
   "network": {
     "regime": {
@@ -162,7 +189,8 @@
     "delete": "Delete",
     "constants": "Calculation constants",
     "newProject": "New project",
-    "close": "Close"
+    "close": "Close",
+    "computed": "computed"
   },
   "steps": {
     "names": [
@@ -178,13 +206,9 @@
     ]
   },
   "sidebar": {
-    "source": "Source",
-    "beneficiary": "Beneficiary",
-    "designer": "Designer",
     "inhabitants": "Inhabitants",
     "perspectiveInhabitants": "Perspective inhab.",
     "fireReserveV": "V fire reserve",
-    "numHydrants": "No. hydrants",
     "vTotal": "V total"
   },
   "step1": {
@@ -351,26 +375,16 @@
     }
   },
   "step8": {
-    "canvasTools": "Canvas Tools",
     "tabSections": "Sections",
     "tabConstants": "Hydraulic constants",
     "tabDiameters": "PEHD diameters",
-    "defineSections": "Define sections",
     "importFromCanvas": "⟳ From diagram",
     "importFromCanvasTip": "Import the sections drawn on the canvas: lengths computed automatically from coordinates + scale, topology inferred from connections",
     "overrideHint": "Columns 2–9 are editable (Excel-style cells). Leave a cell empty to revert to the calculated value; highlighted cells hold manually entered values.",
     "addSection": "+ Add section",
     "noSections": "No sections defined. Add sections to size the network.",
     "noCanvasSections": "No sections drawn in the diagram. Draw the network on the canvas first.",
-    "colName": "Name",
-    "colCotaUp": "Upstream elev.",
-    "colCotaDown": "Downstream elev.",
     "sourceReservoir": "Source/Reservoir",
-    "changeColor": "Change section color",
-    "pressureCheck": "Nodal pressure verification",
-    "fillElevations": "Add downstream elevations for verification",
-    "warningsCount": "⚠ {{count}}/{{total}} node(s) below H_B_min = {{hb}} mH₂O",
-    "allOk": "✓ All verified nodes satisfy H_B_min = {{hb}} mH₂O",
     "noCota": "no elevation",
     "belowMin": "⚠ BELOW MINIMUM",
     "ok": "✓ OK",
@@ -406,10 +420,6 @@
     "colLambdaTip": "Friction coefficient (Darcy-Weisbach), computed based on the flow regime",
     "colRegim": "Flow regime",
     "colRegimTip": "Flow regime from Re and 23·D/k: laminar, smooth turbulent, transitional or rough turbulent",
-    "colIh": "ih",
-    "colIhTip": "Hydraulic slope: ih = λ/(Di STAS/1000) × (Vef²/(2×9.81))",
-    "colHr": "hr [m]",
-    "colHrTip": "Total head loss on the section: hr = h_lin + h_loc (h_lin = ih × L, h_loc = ζ × Vef²/(2×9.81))",
     "colHnec": "Hnec [mH₂O]",
     "colHnecTip": "Minimum required pressure: Hb from Reservoir or, at hydrants, the hydrant minimum pressure if higher",
     "colSection": "Section",
@@ -599,7 +609,6 @@
     "topoBadge": "SURVEY"
   },
   "topo": {
-    "button": "Survey points",
     "title": "Survey points",
     "crs": "Coordinate system",
     "crsAuto": "Auto-detect (WGS84 or Stereo 70 X=N, Y=E)",
@@ -622,7 +631,7 @@
     "qLinear": "Specific linear flow (q_lin)",
     "zeta": "Local loss coefficient (ζ)",
     "hasHydrant": "Feeds a hydrant at the downstream end",
-    "canvasPending": "Sections are imported from the schema with “⟳ From schema” or defined manually in the table.",
+    "canvasPending": "Sections are imported from the schema with “⟳ From diagram” or defined manually in the table.",
     "invalidConstants": "Invalid hydraulic constants (must be > 0):",
     "noSections": "No network sections",
     "noSectionsHint": "Go back to Network to define the sections.",
@@ -687,7 +696,9 @@
     "reservoirMissing": "Fill in the ground elevation and minimum pressure in the Reservoir step; pressures cannot be computed without them.",
     "elevationsMissing": "The downstream ground elevation is missing for {{count}} of {{total}} sections; pressure is not checked there.",
     "critical": "Most disadvantaged path: {{path}} (loss {{loss}} m).",
-    "unknown": "cannot be computed"
+    "unknown": "cannot be computed",
+    "unconnected": "Sections not connected to the reservoir: {{names}}. They are computed as if they started directly from it. Attach their start to the end of another section or to the reservoir, then press “From diagram”.",
+    "tableStale": "The drawing has changed since the table was filled in, so the results use old data. Press “From diagram” to update."
   },
   "variants": {
     "title": "Variants",

@@ -342,8 +342,7 @@ impl CanvasUi {
             pts.push(Pos2::new(x, y));
             match e.kind {
                 SchemaKind::Tronson => {
-                    let (ex, ey) = end_of(e);
-                    pts.push(Pos2::new(ex, ey));
+                    pts.extend(e.path().iter().map(|q| Pos2::new(q.0 as f32, q.1 as f32)));
                 }
                 SchemaKind::Rezervor | SchemaKind::Sursa => {
                     let (w, h) = (e.w.map_or(BOX_W, |v| v as f32), e.h.map_or(BOX_H, |v| v as f32));
@@ -770,7 +769,6 @@ impl CanvasUi {
         }
         self.paint(ui, rect, p, &resp);
         self.context_menu(&resp, t, p);
-        w::focus_ring(ui, &resp, 10);
         w::describe(&resp, egui::Role::Canvas, t.t("canvas.a11yLabel"));
         crate::map_ui::info_bar(ui, t, p);
         self.properties(ui, t, p);
@@ -937,12 +935,23 @@ impl CanvasUi {
         let mut cur = format!("{sr}");
         if w::combo(ui, t.t("canvas.scale"), &mut cur, &opts) {
             if let Ok(v) = cur.parse::<f64>() {
-                set_setting(p, "scaleRatio", json!(v));
+                let live = crate::map_ui::View { origin: Pos2::ZERO, pan: self.pan, zoom: self.zoom };
+                if let Some(view) = crate::map_ui::change_scale(p, v, live) {
+                    // Istoricul e în coordonatele scării vechi, deci nu mai poate fi folosit.
+                    self.undo.clear();
+                    self.redo.clear();
+                    self.clipboard.clear();
+                    self.kb_move_id = None;
+                    (self.zoom, self.pan) = (view.zoom, view.pan);
+                    if !(ZOOM_MIN..=ZOOM_MAX).contains(&self.zoom) {
+                        self.fitted = false;
+                    }
+                }
             }
         }
         ui.add_space(4.0);
         for (key, label) in [("gridVisible", "canvas.grid"), ("snapToGrid", "native.snapGrid"), ("snapToEndpoints", "canvas.snap")] {
-            let mut v = setting_bool(p, key, false);
+            let mut v = setting_bool(p, key, key == "snapToEndpoints");
             if ui.checkbox(&mut v, RichText::new(t.t(label)).size(12.5)).changed() {
                 set_setting(p, key, json!(v));
             }
@@ -1311,6 +1320,9 @@ impl CanvasUi {
             if before != p.network_schema {
                 self.redo.clear();
                 self.undo.push(before);
+                if self.undo.len() > UNDO_MAX {
+                    self.undo.remove(0);
+                }
             }
         }
         self.drag = Drag::None;
@@ -1511,8 +1523,7 @@ impl CanvasUi {
                         }
                     }
                     if el.kind == SchemaKind::Tronson {
-                        let (ex, ey) = end_of(el);
-                        let drawn = ((ex as f64 - el.x).hypot(ey as f64 - el.y)) * mpp;
+                        let drawn = el.path_length() * mpp;
                         ui.label(RichText::new(format!("{} {}", t.t("native.drawnLength"), format_dist(drawn))).size(12.0).color(pl.muted));
                         let lbl = ui.label(RichText::new(t.t("native.overrideLength")).size(12.0).color(pl.muted)).id;
                         let mut ov = el.override_length.unwrap_or(0.0);
@@ -1548,6 +1559,7 @@ impl CanvasUi {
             self.delete_selected(p);
         } else if before != p.network_schema && !ui.ctx().egui_is_using_pointer() {
             // Modificările din panoul de proprietăți intră în istoric (o intrare pe modificare).
+            self.redo.clear();
             self.undo.push(before);
             if self.undo.len() > UNDO_MAX {
                 self.undo.remove(0);

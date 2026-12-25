@@ -62,6 +62,8 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 const DIRTY_CHECK: Duration = Duration::from_millis(150);
 /// Pauza dintre reîncercările automate după o salvare eșuată.
 const SAVE_RETRY: Duration = Duration::from_secs(5);
+/// Cât timp a doua comandă de închidere confirmă renunțarea la modificările nesalvate.
+const LEAVE_CONFIRM: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
@@ -114,6 +116,9 @@ pub struct HidroApp {
     /// Ultima variantă salvată, pentru a detecta modificările.
     saved: Option<ProjectData>,
     dirty_since: Option<Instant>,
+    /// Utilizatorul a fost avertizat că modificările nu se pot salva; dacă repetă curând
+    /// comanda, proiectul se închide fără salvare.
+    leave_armed: Option<Instant>,
     /// Ultima eroare de salvare și momentul ei: mesajul apare o singură dată, iar
     /// reîncercarea automată se face rar (nu la fiecare cadru).
     save_error: Option<(String, Instant)>,
@@ -166,6 +171,7 @@ impl HidroApp {
             project: None,
             saved: None,
             dirty_since: None,
+            leave_armed: None,
             save_error: None,
             last_dirty_check: Instant::now(),
             results: None,
@@ -202,6 +208,7 @@ impl HidroApp {
         self.saved = Some(p.clone());
         self.project = Some(p);
         self.dirty_since = None;
+        self.leave_armed = None;
         self.save_error = None;
     }
 
@@ -235,13 +242,15 @@ impl HidroApp {
         self.reload_list();
     }
 
-    /// Salvează imediat modificările în așteptare.
-    pub fn flush(&mut self) {
-        let (Some(db), Some(p)) = (&self.db, &mut self.project) else { return };
+    /// Salvează imediat modificările în așteptare. Întoarce `false` dacă au rămas nesalvate.
+    pub fn flush(&mut self) -> bool {
+        self.ignore_step_change();
+        let Some(p) = &mut self.project else { return true };
         if self.saved.as_ref() == Some(p) {
             self.dirty_since = None;
-            return;
+            return true;
         }
+        let Some(db) = &self.db else { return false };
         p.updated_at = now_iso();
         match db.save(p) {
             Ok(()) => {
@@ -249,6 +258,7 @@ impl HidroApp {
                 self.dirty_since = None;
                 self.save_error = None;
                 self.reload_list();
+                true
             }
             Err(e) => {
                 self.dirty_since = None;
@@ -258,8 +268,31 @@ impl HidroApp {
                 if !repeated {
                     self.toast(format!("{}: {e}", self.t.t("app.saveFailed")), true);
                 }
+                false
             }
         }
+    }
+
+    /// Pasul deschis nu e o modificare a proiectului: simpla navigare nu îl salvează din nou
+    /// și nu îi schimbă data.
+    fn ignore_step_change(&mut self) {
+        if let (Some(p), Some(s)) = (&self.project, &mut self.saved) {
+            s.current_step = p.current_step;
+        }
+    }
+
+    /// Proiectul curent se poate închide: e salvat sau utilizatorul a confirmat, repetând
+    /// comanda, că renunță la modificările care nu se pot salva.
+    fn can_leave(&mut self) -> bool {
+        if self.flush() {
+            return true;
+        }
+        if self.leave_armed.take().is_some_and(|at| at.elapsed() < LEAVE_CONFIRM) {
+            return true;
+        }
+        self.leave_armed = Some(Instant::now());
+        self.toast(self.t.t("app.leaveUnsaved"), true);
+        false
     }
 
     /// Proiectul diferă de varianta salvată. Compararea întregului proiect e costisitoare,
@@ -274,6 +307,7 @@ impl HidroApp {
             return false;
         }
         self.last_dirty_check = Instant::now();
+        self.ignore_step_change();
         self.project != self.saved
     }
 
@@ -283,7 +317,9 @@ impl HidroApp {
     }
 
     fn close_project(&mut self) {
-        self.flush();
+        if !self.can_leave() {
+            return;
+        }
         self.project = None;
         self.saved = None;
         self.results = None;
@@ -463,7 +499,7 @@ impl HidroApp {
                     if has_project {
                         let (key, color) = if self.db.is_none() || self.save_error.is_some() {
                             ("app.saveStateFailed", p.danger)
-                        } else if self.dirty_since.is_some() || self.project != self.saved {
+                        } else if self.dirty_since.is_some() {
                             ("app.saveStateSaving", p.muted)
                         } else {
                             ("app.saveStateSaved", p.muted)
@@ -499,10 +535,8 @@ impl HidroApp {
             self.set_settings(ui.ctx(), s);
         }
         if new {
-            self.flush();
             self.create_project();
         } else if import {
-            self.flush();
             self.import_json();
         }
         r
@@ -768,7 +802,8 @@ impl HidroApp {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     ui.vertical(|ui| {
-                                        ui.label(RichText::new(&e.name).size(15.0).color(p.ink));
+                                        let name = if e.name == crate::db::UNNAMED { self.t.t("common.newProject") } else { e.name.as_str() };
+                                        ui.label(RichText::new(name).size(15.0).color(p.ink));
                                         ui.label(RichText::new(meta).size(12.0).color(p.muted));
                                     });
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -814,8 +849,7 @@ impl HidroApp {
         let p = pal(ui);
         let Some(project) = &mut self.project else { return };
         let mut act: Option<Act> = None;
-        ui.add_space(8.0);
-        ui.add_space(14.0);
+        ui.add_space(22.0);
         ui.label(RichText::new(self.t.t("nav.menuProject").to_uppercase()).size(11.5).strong().color(p.muted));
         ui.add_space(2.0);
         let title = if project.general.name.is_empty() { self.t.t("common.newProject") } else { project.general.name.as_str() };
@@ -867,7 +901,7 @@ impl HidroApp {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(label).size(12.5).color(p.ink2));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(unit).size(11.5).color(p.muted));
+                        ui.label(RichText::new(widgets::unit_text(ui.ctx(), unit)).size(11.5).color(p.muted));
                         ui.label(RichText::new(widgets::fmt(v, dec)).monospace().size(12.5));
                     });
                 });
@@ -888,19 +922,13 @@ impl HidroApp {
 
         match act {
             Some(Act::Home) => self.close_project(),
-            Some(Act::New) => {
-                self.flush();
-                self.create_project();
-            }
-            Some(Act::Import) => {
-                self.flush();
-                self.import_json();
-            }
-            Some(Act::Open(id)) => {
-                self.flush();
-                self.open_by_id(&id);
-            }
-            None => {}
+            Some(act) if self.can_leave() => match act {
+                Act::New => self.create_project(),
+                Act::Import => self.import_json(),
+                Act::Open(id) => self.open_by_id(&id),
+                Act::Home => {}
+            },
+            _ => {}
         }
     }
 
@@ -936,8 +964,6 @@ impl HidroApp {
             if std::mem::take(&mut self.focus_content) {
                 ui.memory_mut(|m| m.request_focus(anchor.id));
             }
-            // Dacă un ecran e mai lat decât fereastra, conținutul se derulează orizontal (bară vizibilă),
-            // în loc să iasă din fereastră.
             // Fără bază de date nimic nu se salvează: avertisment permanent, în orice pas.
             if self.db.is_none() {
                 widgets::alert(ui, self.t.t("app.notSaved"), true);
@@ -946,8 +972,11 @@ impl HidroApp {
             if step == 8 && self.project.is_some() {
                 network_ui::step8_bar(ui, &self.t, &mut self.net_ui);
             }
-            let viewport_w = ui.available_width();
+            // Dacă un ecran e mai lat decât fereastra, conținutul se derulează orizontal (bară vizibilă),
+            // în loc să iasă din fereastră.
             ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+            // Loc pentru bara verticală, altfel marginea dreaptă a cardurilor rămâne sub ea.
+            let viewport_w = ui.available_width() - ui.spacing().scroll.allocated_width();
             egui::ScrollArea::both().id_salt(("step", step)).auto_shrink(false).show(ui, |ui| {
                 ui.set_width(viewport_w);
                 let (Some(project), Some(results)) = (&mut self.project, &self.results) else { return };
@@ -983,6 +1012,7 @@ impl HidroApp {
         use crate::export3d::ModelFormat;
         let p = self.project.as_ref().ok_or_else(|| self.t.t("exp.unavailable"))?;
         match id {
+            ExportId::Dxf3d | ExportId::Glb | ExportId::Stl if p.network_schema.is_empty() => Err(self.t.t("canvas.exportEmptySchema").to_string()),
             ExportId::Json => serde_json::to_vec_pretty(&p.to_export_json(env!("CARGO_PKG_VERSION"), &now_iso())).map_err(|e| e.to_string()),
             ExportId::Dxf2d => {
                 hidro_core::export::dxf::export(&p.network_schema, crate::canvas::scale_ratio(p)).map(String::into_bytes).ok_or_else(|| self.t.t("canvas.exportEmptySchema").to_string())
@@ -1143,12 +1173,22 @@ impl eframe::App for HidroApp {
         if pct != self.settings.ui_scale_pct && !(pct == 100 && self.settings.ui_scale_pct == 0) {
             self.settings.ui_scale_pct = pct;
         }
+        // Fereastra nu se închide peste modificări care nu s-au putut salva (a doua oară, da).
+        if ctx0.input(|i| i.viewport().close_requested()) && !self.can_leave() {
+            ctx0.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
         self.handle_shortcuts(&ctx0);
         let label = self.t.t("common.formulas");
         let invalid_msg = self.t.t("a11y.invalidNumber");
+        let negative_msg = self.t.t("a11y.negativeNumber");
+        let computed_label = self.t.t("common.computed");
+        let english = self.t.lang == Lang::En;
         ui.ctx().data_mut(|d| {
             d.insert_temp(egui::Id::NULL.with("formulas_label"), label);
             d.insert_temp(egui::Id::NULL.with("invalid_number_msg"), invalid_msg);
+            d.insert_temp(egui::Id::NULL.with("negative_number_msg"), negative_msg);
+            d.insert_temp(egui::Id::NULL.with("computed_label"), computed_label);
+            d.insert_temp(egui::Id::NULL.with("english_units"), english);
             d.insert_temp(egui::Id::NULL.with("formula_seq"), 0u32);
             d.insert_temp(egui::Id::NULL.with("formula_step"), self.project.as_ref().map_or(0, |p| p.current_step));
         });
@@ -1170,8 +1210,11 @@ impl eframe::App for HidroApp {
             self.start_export(ids);
         }
         if std::mem::take(&mut self.net_ui.save_now) {
-            self.flush();
-            self.toast(format!("{} ✓", self.t.t("exp.saveBtn")), false);
+            if self.flush() {
+                self.toast(format!("{} ✓", self.t.t("exp.saveBtn")), false);
+            } else {
+                self.toast(self.t.t("app.saveStateFailed"), true);
+            }
         }
         self.drive_export(ui.ctx());
         self.net_ui.export_busy = self.export_job.is_some();

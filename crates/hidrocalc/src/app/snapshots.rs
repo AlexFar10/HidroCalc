@@ -668,3 +668,53 @@ fn missing_database_warns_and_save_errors_do_not_pile_up() {
     assert_eq!(h.state().toasts.iter().filter(|t| t.error).count(), 1, "eroarea de salvare apare o singură dată");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Dacă salvarea eșuează, proiectul nu se închide decât la a doua comandă.
+#[test]
+fn unsaved_project_is_not_closed_silently() {
+    let dir = std::env::temp_dir().join(format!("hidrocalc-leave-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("l.db");
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 880.0)).build_eframe(|cc| HidroApp::with_db(cc, Settings::default(), Db::open(&db_path)));
+    let app = h.state_mut();
+    app.create_project();
+
+    // Doar navigarea între pași nu schimbă data proiectului.
+    let before = app.project.as_ref().unwrap().updated_at.clone();
+    app.project.as_mut().unwrap().current_step = 5;
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(app.flush());
+    assert_eq!(app.project.as_ref().unwrap().updated_at, before);
+
+    app.db.as_ref().unwrap().break_for_test();
+    app.project.as_mut().unwrap().general.name = "Modificat".into();
+    app.close_project();
+    assert_eq!(app.project.as_ref().map(|p| p.general.name.as_str()), Some("Modificat"), "modificările rămân deschise");
+    app.close_project();
+    assert!(app.project.is_none(), "a doua comandă confirmă închiderea");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Interfața în engleză: etichete, unități și tipuri de instituții traduse.
+#[test]
+fn english_screens_have_no_romanian_leftovers() {
+    use egui_kittest::kittest::Queryable;
+    let dir = std::env::temp_dir().join(format!("hidrocalc-en-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("e.db");
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut h =
+        egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 1200.0)).wgpu().build_eframe(|cc| HidroApp::with_db(cc, Settings { lang: Lang::En, ..Default::default() }, Db::open(&db_path)));
+    sample(h.state_mut());
+    for step in [2, 3, 8] {
+        h.state_mut().project.as_mut().unwrap().current_step = step;
+        h.run_steps(3);
+        assert!(h.query_all_by_label("calculat").next().is_none(), "„calculat” la pasul {step}");
+        for word in ["/zi", "Formule", "Școală"] {
+            assert!(h.query_all_by_label_contains(word).next().is_none(), "„{word}” la pasul {step}");
+        }
+        h.render().unwrap().save(out.join(format!("en-step{step}.png"))).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

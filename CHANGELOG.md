@@ -10,6 +10,21 @@
 - Formula laminară se aplică până la Re = 2300 (înainte 4000).
 - „Pierderi totale rețea” (suma tuturor ramurilor) a devenit pierderea pe traseul critic.
 
+**Hartă și desen**
+- La scări de 1:500 și mai mari, harta avea altă scară decât desenul (100 m pe desen = 157 m pe hartă la 1:500). **Verificați lungimile și cotele proiectelor desenate peste hartă la aceste scări.**
+- Schimbarea scării cu harta ancorată redimensionează desenul: conductele rămân pe străzile lor, cu aceleași lungimi.
+- „Din schemă” scoate din tabel hidranții și legăturile care au dispărut din desen; ce s-a ales manual rămâne.
+- Avertismente când desenul s-a schimbat față de tabel și când un tronson nu e legat la rezervor. Lipirea capetelor e pornită implicit la proiectele noi.
+- Vederea 3D, exporturile 3D, încadrarea și lungimea afișată urmează punctele de inflexiune.
+
+**Date**
+- Un proiect cu modificări care nu se pot salva nu se mai închide fără confirmare.
+- Proiectele aplicației vechi se importă o singură dată (cele șterse nu mai reapar).
+- Prețurile din deviz nu se mai pierd la schimbarea limbii sau a volumului rezervorului.
+- Navigarea între pași nu mai schimbă data proiectului.
+- Import topo: se acceptă „Nr X Y Z Cod”. Cotele de teren și dalele stricate se cer din nou după o eroare de internet.
+- Câmpurile refuză valorile negative acolo unde nu au sens.
+
 ## 0.2.0
 
 **Desen 2D**

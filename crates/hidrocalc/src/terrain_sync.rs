@@ -13,6 +13,7 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 const DEBOUNCE: Duration = Duration::from_millis(700);
+const RETRY: Duration = Duration::from_secs(30);
 
 type DemResult = (Vec<Target>, Result<Vec<Option<f64>>, String>);
 
@@ -22,6 +23,8 @@ pub struct TerrainSync {
     pending_since: Option<Instant>,
     inflight: Option<Receiver<DemResult>>,
     last_error: Option<String>,
+    /// După o eroare (de obicei fără internet), când se cer din nou cotele.
+    retry_at: Option<Instant>,
 }
 
 impl TerrainSync {
@@ -37,6 +40,8 @@ impl TerrainSync {
                         d
                     }
                     Err(e) => {
+                        self.retry_at = Some(Instant::now() + RETRY);
+                        ctx.request_repaint_after(RETRY);
                         if self.last_error.as_ref() != Some(&e) {
                             self.last_error = Some(e.clone());
                             new_error = Some(e);
@@ -76,6 +81,10 @@ impl TerrainSync {
             }
         }
         let key = h.finish();
+        if self.retry_at.is_some_and(|at| Instant::now() >= at) {
+            self.retry_at = None;
+            self.key = None;
+        }
         if self.key != Some(key) {
             self.key = Some(key);
             self.pending_since = (!targets.is_empty()).then(Instant::now);
@@ -137,6 +146,24 @@ mod tests {
     use hidro_core::geo::{compute_tile_zoom, MapAnchor};
     use hidro_core::model::{SchemaElement, SchemaKind};
     use serde_json::json;
+
+    #[test]
+    fn failed_download_is_retried_later() {
+        let mut p = ProjectData::default();
+        p.network_canvas_settings.map_anchor = Some(MapAnchor { lat: 45.75, lng: 21.23, world_x: 0.0, world_y: 0.0, tile_zoom: 18.0 });
+        p.network_schema = vec![SchemaElement { kind: SchemaKind::Tronson, x2: Some(400.0), y2: Some(0.0), label: Some("Tr1".into()), ..Default::default() }];
+        p.network_sections = vec![NetworkSection::new("s1".into(), "Tr1".into())];
+        let ctx = eframe::egui::Context::default();
+        let (tx, rx) = channel();
+        tx.send((Vec::new(), Err("fără internet".to_string()))).unwrap();
+        let mut sync = TerrainSync { inflight: Some(rx), ..Default::default() };
+        assert!(sync.tick(&ctx, &mut p).is_some(), "eroarea se anunță");
+        sync.pending_since = None; // cererea curentă s-a consumat
+        assert!(sync.tick(&ctx, &mut p).is_none() && sync.pending_since.is_none(), "nu se reia imediat");
+        sync.retry_at = Some(Instant::now());
+        sync.tick(&ctx, &mut p);
+        assert!(sync.pending_since.is_some(), "după pauză se cer din nou cotele");
+    }
 
     #[test]
     fn topo_points_fill_eligible_ends_after_debounce() {

@@ -1,7 +1,8 @@
 {
   "a11y": {
     "invalidNumber": "Introdu un număr (ex. 1,5)",
-    "skip": "Sari la conținut"
+    "skip": "Sari la conținut",
+    "negativeNumber": "Valoarea nu poate fi negativă"
   },
   "help": {
     "a11yTitle": "Accesibilitate",
@@ -82,7 +83,8 @@
     "saveStateSaved": "✓ Salvat",
     "saveStateSaving": "Se salvează…",
     "saveStateFailed": "⚠ Nesalvat",
-    "saveFailed": "Proiectul nu a putut fi salvat (se reîncearcă automat)"
+    "saveFailed": "Proiectul nu a putut fi salvat (se reîncearcă automat)",
+    "leaveUnsaved": "Modificările NU s-au putut salva, deci proiectul a rămas deschis. Exportați-l ca JSON (pasul 9) sau repetați comanda ca să îl închideți fără salvare."
   },
   "network": {
     "regime": {
@@ -127,7 +129,8 @@
     "delete": "Șterge",
     "constants": "Constante de calcul",
     "newProject": "Proiect nou",
-    "close": "Închide"
+    "close": "Închide",
+    "computed": "calculat"
   },
   "steps": {
     "names": [
@@ -143,13 +146,9 @@
     ]
   },
   "sidebar": {
-    "source": "Sursa",
-    "beneficiary": "Beneficiar",
-    "designer": "Proiectant",
     "inhabitants": "Locuitori",
     "perspectiveInhabitants": "Loc. perspectivă",
     "fireReserveV": "V rezervă inc.",
-    "numHydrants": "Nr. hidranți",
     "vTotal": "V total"
   },
   "step1": {
@@ -316,26 +315,16 @@
     }
   },
   "step8": {
-    "canvasTools": "Unelte schemă",
     "tabSections": "Tronsoane",
     "tabConstants": "Constante hidraulice",
     "tabDiameters": "Diametre PEHD",
-    "defineSections": "Definire tronsoane",
     "importFromCanvas": "⟳ Din schemă",
     "importFromCanvasTip": "Importă tronsoanele desenate pe canvas: lungimi calculate automat din coordonate + scara, topologie determinată din conexiuni",
     "overrideHint": "Coloanele 2–9 sunt editabile (celule tip Excel). Lasă o celulă goală pentru a reveni la valoarea calculată; celulele evidențiate au valori introduse manual.",
     "addSection": "+ Adaugă tronson",
     "noSections": "Niciun tronson definit. Adăugați tronsoane pentru a dimensiona rețeaua.",
     "noCanvasSections": "Nu există tronsoane desenate în schemă. Desenează mai întâi rețeaua pe canvas.",
-    "colName": "Denumire",
-    "colCotaUp": "Cotă am.",
-    "colCotaDown": "Cotă av.",
     "sourceReservoir": "Sursă/Rezervor",
-    "changeColor": "Schimbă culoarea tronsonului",
-    "pressureCheck": "Verificare presiuni nodale",
-    "fillElevations": "Completați cotele aval pentru verificare",
-    "warningsCount": "⚠ {{count}}/{{total}} nod(uri) sub H_B_min = {{hb}} mH₂O",
-    "allOk": "✓ Toate nodurile verificate satisfac H_B_min = {{hb}} mH₂O",
     "noCota": "fără cotă",
     "belowMin": "⚠ SUB MINIM",
     "ok": "✓ OK",
@@ -371,10 +360,6 @@
     "colLambdaTip": "Coeficientul de frecare (Darcy-Weisbach), calculat după regimul de curgere",
     "colRegim": "Regim de curgere",
     "colRegimTip": "Regimul de curgere determinat din Re și 23·D/k: laminar, turbulent neted, de tranziție sau rugos",
-    "colIh": "ih",
-    "colIhTip": "Panta hidraulică: ih = λ/(Di STAS/1000) × (Vef²/(2×9.81))",
-    "colHr": "hr [m]",
-    "colHrTip": "Pierderea de sarcină totală pe tronson: hr = h_lin + h_loc (h_lin = ih × L, h_loc = ζ × Vef²/(2×9.81))",
     "colHnec": "Hnec [mH₂O]",
     "colHnecTip": "Presiunea minimă necesară: Hb din Rezervor sau, la hidranți, presiunea minimă a hidrantului dacă e mai mare",
     "colSection": "Tronson",
@@ -564,7 +549,6 @@
     "topoBadge": "TOPO"
   },
   "topo": {
-    "button": "Puncte topo",
     "title": "Puncte topografice",
     "crs": "Sistem de coordonate",
     "crsAuto": "Detectare automată (WGS84 sau Stereo 70 X=N, Y=E)",
@@ -652,7 +636,9 @@
     "reservoirMissing": "Completați cota terenului și presiunea minimă în pasul Rezervor; fără ele presiunile nu se pot calcula.",
     "elevationsMissing": "Lipsește cota terenului la capătul aval pentru {{count}} din {{total}} tronsoane; acolo presiunea nu este verificată.",
     "critical": "Traseul cel mai dezavantajat: {{path}} (pierdere {{loss}} m).",
-    "unknown": "nu se poate calcula"
+    "unknown": "nu se poate calcula",
+    "unconnected": "Tronsoane nelegate la rezervor: {{names}}. Sunt calculate ca și cum ar porni direct din el. Lipiți începutul lor de capătul altui tronson sau de rezervor și apăsați „Din schemă”.",
+    "tableStale": "Desenul s-a schimbat față de tabel, deci calculele folosesc datele vechi. Apăsați „Din schemă” pentru actualizare."
   },
   "variants": {
     "title": "Variante",

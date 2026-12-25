@@ -58,6 +58,12 @@ pub struct NetworkSection {
     /// proiect vechi, în care legătura se face după nume).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema_id: Option<String>,
+    /// Ce a venit din desen la ultimul import (nu ales de utilizator): părintele și hidrantul.
+    /// Dacă dispar din desen, dispar și de aici; ce s-a ales manual rămâne.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn_parent: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drawn_hydrant: bool,
     pub length: f64,
     pub cota_up: Option<f64>,
     pub cota_down: Option<f64>,

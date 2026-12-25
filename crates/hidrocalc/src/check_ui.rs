@@ -13,6 +13,9 @@ fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
     if !c.oversized.is_empty() {
         out.push((t.tf("check.oversized", &[("names", &c.oversized.join(", "))]), true));
     }
+    if !c.unconnected.is_empty() {
+        out.push((t.tf("check.unconnected", &[("names", &c.unconnected.join(", "))]), true));
+    }
     let below = c.below_minimum();
     if below > 0 {
         let names: Vec<&str> = c.nodes.iter().filter(|n| n.ok() == Some(false)).map(|n| n.name.as_str()).collect();

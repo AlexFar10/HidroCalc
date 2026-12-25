@@ -29,7 +29,9 @@ pub struct LatLng {
 /// Nivelul de zoom OSM la care un pixel de schemă (la scara dată) are mărimea unui pixel de dală.
 pub fn compute_tile_zoom(lat: f64, scale_ratio: f64) -> f64 {
     let m_per_px = scale_ratio * PX_TO_MM / 1000.0;
-    (EARTH_CIRCUMFERENCE * lat.to_radians().cos() / (TILE_SIZE * m_per_px)).log2().clamp(0.0, 19.0)
+    // Fără limită superioară: la scări mari depășește nivelul 19 al dalelor OSM, iar desenarea
+    // folosește atunci dalele de nivel 19 mărite. O limită aici ar strica potrivirea desen–hartă.
+    (EARTH_CIRCUMFERENCE * lat.to_radians().cos() / (TILE_SIZE * m_per_px)).log2().max(0.0)
 }
 
 pub fn lng_to_osm_px(lng: f64, z: f64) -> f64 {
@@ -194,6 +196,16 @@ mod tests {
         ] {
             let p = stereo70_to_wgs84(e, n);
             assert!((p.lat - lat).abs() < 2e-7 && (p.lng - lng).abs() < 2e-7, "{e},{n}: {p:?} vs {lat},{lng}");
+        }
+    }
+
+    #[test]
+    fn map_and_drawing_have_the_same_scale_at_every_preset() {
+        for sr in [50.0, 100.0, 200.0, 500.0, 1000.0, 5000.0, 10_000.0] {
+            let a = MapAnchor { lat: 45.75, lng: 21.23, world_x: 0.0, world_y: 0.0, tile_zoom: compute_tile_zoom(45.75, sr) };
+            let east = world_to_latlng(100.0 / crate::schema::meters_per_px(sr), 0.0, &a, 0.0);
+            let real = (east.lng - a.lng) / 360.0 * EARTH_CIRCUMFERENCE * a.lat.to_radians().cos();
+            assert!((real - 100.0).abs() < 0.1, "1:{sr}: 100 m pe desen = {real:.1} m pe hartă");
         }
     }
 

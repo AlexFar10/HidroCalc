@@ -68,7 +68,7 @@ pub fn schema_bounds(schema: &[SchemaElement]) -> Option<Bounds> {
     for e in schema.iter().filter(|e| e.kind != SchemaKind::Text) {
         add(e.x, e.y);
         if e.kind == SchemaKind::Tronson {
-            add(e.x2.unwrap_or(e.x), e.y2.unwrap_or(e.y));
+            e.path().into_iter().for_each(|(x, y)| add(x, y));
         }
     }
     b
@@ -119,10 +119,10 @@ pub type Vec3 = [f64; 3];
 #[derive(Debug, Clone)]
 pub struct Pipe {
     pub label: String,
-    pub start: Vec3,
-    pub end: Vec3,
-    pub ground_start: Vec3,
-    pub ground_end: Vec3,
+    /// Axul conductei, din amonte în aval, cu punctele de inflexiune (cel puțin două puncte).
+    pub axis: Vec<Vec3>,
+    /// Aceleași puncte, la nivelul terenului.
+    pub ground: Vec<Vec3>,
     pub d_ext: f64,
     pub color: Option<String>,
     pub length_m: f64,
@@ -326,8 +326,9 @@ pub fn build(inp: &Input) -> Scene {
         best.or_else(|| terrain_at(x, y)).unwrap_or(fallback)
     };
 
-    let mut xs: Vec<f64> = ends.iter().map(|e| e.0).chain(nodes_raw.iter().map(|n| n.x)).collect();
-    let mut ys: Vec<f64> = ends.iter().map(|e| e.1).chain(nodes_raw.iter().map(|n| n.y)).collect();
+    let bends: Vec<(f64, f64)> = tronsoane.iter().flat_map(|t| t.bends()).collect();
+    let mut xs: Vec<f64> = ends.iter().map(|e| e.0).chain(bends.iter().map(|b| b.0)).chain(nodes_raw.iter().map(|n| n.x)).collect();
+    let mut ys: Vec<f64> = ends.iter().map(|e| e.1).chain(bends.iter().map(|b| b.1)).chain(nodes_raw.iter().map(|n| n.y)).collect();
     if xs.is_empty() {
         xs.push(0.0);
         ys.push(0.0);
@@ -360,12 +361,26 @@ pub fn build(inp: &Input) -> Scene {
             let (x2, y2) = (tr.x2.unwrap_or(tr.x), tr.y2.unwrap_or(tr.y));
             let g_up = ground_at(tr.x, tr.y, ends[i * 2].2);
             let g_dn = ground_at(x2, y2, ends[i * 2 + 1].2);
+            // Terenul în punctele de inflexiune: din grilă, altfel pe linia dintre capete.
+            let path = tr.path();
+            let total = tr.path_length().max(1e-9);
+            let mut run = 0.0;
+            let mut ground: Vec<(f64, f64, f64)> = Vec::with_capacity(path.len());
+            for (k, &(x, y)) in path.iter().enumerate() {
+                if k > 0 {
+                    run += (x - path[k - 1].0).hypot(y - path[k - 1].1);
+                }
+                let h = match k {
+                    0 => g_up,
+                    _ if k == path.len() - 1 => g_dn,
+                    _ => terrain_at(x, y).unwrap_or(g_up + (g_dn - g_up) * run / total),
+                };
+                ground.push((x, y, h));
+            }
             Pipe {
                 label: tr.label.clone().unwrap_or_else(|| "Tr".into()),
-                start: to_vec(tr.x, tr.y, g_up - inp.pipe_depth),
-                end: to_vec(x2, y2, g_dn - inp.pipe_depth),
-                ground_start: to_vec(tr.x, tr.y, g_up),
-                ground_end: to_vec(x2, y2, g_dn),
+                axis: ground.iter().map(|&(x, y, h)| to_vec(x, y, h - inp.pipe_depth)).collect(),
+                ground: ground.iter().map(|&(x, y, h)| to_vec(x, y, h)).collect(),
                 d_ext: sec.map_or(0.0, |s| s.d_std_ext),
                 color: sec.and_then(|s| s.color.clone()).or_else(|| tr.color.clone()),
                 length_m: sec.map(|s| s.length).or(tr.override_length).unwrap_or(tr.path_length() * m),
@@ -390,7 +405,7 @@ pub fn build(inp: &Input) -> Scene {
         hi = hi.max(v[1]);
     };
     for p in &pipes {
-        [p.start, p.end, p.ground_start, p.ground_end].iter().for_each(&mut add);
+        p.axis.iter().chain(&p.ground).for_each(&mut add);
     }
     nodes.iter().for_each(|n| add(&n.ground));
     if terrain.is_some() {
@@ -411,6 +426,20 @@ mod tests {
     }
 
     #[test]
+    fn bent_pipes_follow_their_path() {
+        let mut tr = SchemaElement { kind: SchemaKind::Tronson, x: 0.0, y: 0.0, x2: Some(1000.0), y2: Some(0.0), label: Some("Tr1".into()), ..Default::default() };
+        tr.set_bends(&[(500.0, 800.0)]);
+        let mut s = NetworkSection::new("a".into(), "Tr1".into());
+        (s.cota_up, s.cota_down) = (Some(100.0), Some(90.0));
+        assert_eq!(schema_bounds(std::slice::from_ref(&tr)).map(|b| b.max_y), Some(800.0));
+        let sc = build(&inp_ref(&[tr], &[s]));
+        let g = &sc.pipes[0].ground;
+        assert_eq!((g.len(), sc.pipes[0].axis.len()), (3, 3));
+        assert!((g[1][2] - g[0][2] - 800.0 * 0.26458).abs() < 1e-6);
+        assert!((g[1][1] - (g[0][1] + g[2][1]) / 2.0).abs() < 1e-9, "fără teren, cota e pe linia dintre capete");
+    }
+
+    #[test]
     fn pipe_sits_at_ground_minus_depth_and_grid_samples() {
         let tr = SchemaElement { kind: SchemaKind::Tronson, x: 0.0, y: 0.0, x2: Some(1000.0), y2: Some(0.0), label: Some("Tr1".into()), ..Default::default() };
         let mut s = NetworkSection::new("a".into(), "Tr1".into());
@@ -420,9 +449,9 @@ mod tests {
         let sc = build(&inp);
         let p = &sc.pipes[0];
         assert!((sc.base_elevation - (95.0 - 1.1)).abs() < 1e-9);
-        assert!((p.ground_start[1] - (100.0 - sc.base_elevation) * 2.0).abs() < 1e-9);
-        assert!((p.ground_start[1] - p.start[1] - 2.2).abs() < 1e-9, "adâncimea × exagerarea");
-        assert!((p.end[0] - p.start[0] - 264.58).abs() < 1e-6);
+        assert!((p.ground[0][1] - (100.0 - sc.base_elevation) * 2.0).abs() < 1e-9);
+        assert!((p.ground[0][1] - p.axis[0][1] - 2.2).abs() < 1e-9, "adâncimea × exagerarea");
+        assert!((p.axis[1][0] - p.axis[0][0] - 264.58).abs() < 1e-6);
 
         let g = TerrainGrid { min_x: 0.0, min_y: 0.0, max_x: 10.0, max_y: 10.0, nx: 2, ny: 2, heights: vec![Some(0.0), Some(10.0), Some(10.0), Some(20.0)], key: String::new() };
         assert_eq!(sample_grid(&g, 5.0, 5.0), Some(10.0));
@@ -441,8 +470,8 @@ mod tests {
         let t = sc.terrain.as_ref().expect("sol interpolat");
         assert!(sc.terrain_interpolated);
         assert!((t.min_h - 95.0).abs() < 0.5 && (t.max_h - 100.0).abs() < 0.5, "{} {}", t.min_h, t.max_h);
-        let g_up = sc.pipes[0].ground_start[1];
-        assert!(sc.pipes[0].start[1] < g_up, "conducta e sub sol");
+        let g_up = sc.pipes[0].ground[0][1];
+        assert!(sc.pipes[0].axis[0][1] < g_up, "conducta e sub sol");
         let (_, nx, ny, pts) = grid_nodes(&Bounds { min_x: 0.0, min_y: 0.0, max_x: 1000.0, max_y: 0.0 }, 1000.0);
         assert!(nx >= MIN_NODES && ny >= MIN_NODES && pts.len() == nx * ny && nx <= MAX_NODES);
     }

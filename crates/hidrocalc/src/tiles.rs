@@ -42,30 +42,36 @@ fn disk_dir() -> Option<PathBuf> {
     crate::db::cache_dir("osm-tiles")
 }
 
-fn load(key: TileKey, agent: &ureq::Agent) -> Result<ColorImage, String> {
-    let (z, x, y) = key;
-    let path = disk_dir().map(|d| d.join(format!("{z}/{x}/{y}.png")));
-    let bytes = match path.as_ref().and_then(|p| std::fs::read(p).ok()) {
-        Some(b) => b,
-        None => {
-            let url = format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
-            let resp = agent.get(&url).call().map_err(|e| e.to_string())?;
-            let mut b = Vec::new();
-            std::io::Read::read_to_end(&mut resp.into_reader(), &mut b).map_err(|e| e.to_string())?;
-            if let Some(p) = &path {
-                if let Some(dir) = p.parent() {
-                    let _ = std::fs::create_dir_all(dir);
-                    let tmp = p.with_extension("tmp");
-                    if std::fs::write(&tmp, &b).is_ok() {
-                        let _ = std::fs::rename(&tmp, p);
-                    }
-                }
-            }
-            b
-        }
-    };
-    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
     Ok(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
+}
+
+fn download(key: TileKey, agent: &ureq::Agent) -> Result<Vec<u8>, String> {
+    let (z, x, y) = key;
+    let url = format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    let resp = agent.get(&url).call().map_err(|e| e.to_string())?;
+    let mut b = Vec::new();
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut b).map_err(|e| e.to_string())?;
+    Ok(b)
+}
+
+/// Dala din cache sau, dacă lipsește ori e stricată, descărcată cu `fetch`. În cache ajung
+/// doar imagini valide (un portal Wi-Fi poate răspunde cu o pagină în locul dalei).
+fn load(path: Option<PathBuf>, fetch: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<ColorImage, String> {
+    if let Some(img) = path.as_ref().and_then(|p| std::fs::read(p).ok()).and_then(|b| decode(&b).ok()) {
+        return Ok(img);
+    }
+    let bytes = fetch()?;
+    let img = decode(&bytes)?;
+    if let Some((p, dir)) = path.as_ref().and_then(|p| Some((p, p.parent()?))) {
+        let _ = std::fs::create_dir_all(dir);
+        let tmp = p.with_extension("tmp");
+        if std::fs::write(&tmp, &bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, p);
+        }
+    }
+    Ok(img)
 }
 
 /// Fișierele din cache (recursiv), cu mărimea și data ultimei modificări.
@@ -135,7 +141,10 @@ impl TileCache {
                         Err(_) => return,
                     };
                     let still_wanted = wanted.lock().map(|w| w.contains(&key)).unwrap_or(true);
-                    let res = still_wanted.then(|| load(key, &agent));
+                    let res = still_wanted.then(|| {
+                        let (z, x, y) = key;
+                        load(disk_dir().map(|d| d.join(format!("{z}/{x}/{y}.png"))), || download(key, &agent))
+                    });
                     if tx.send((key, res)).is_err() {
                         return;
                     }
@@ -211,6 +220,21 @@ impl TileCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broken_tiles_are_not_cached_and_are_downloaded_again() {
+        let dir = std::env::temp_dir().join(format!("hidrocalc-tile-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("1/2/3.png");
+        let mut png = Vec::new();
+        image::RgbaImage::new(2, 2).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        assert!(load(Some(path.clone()), || Ok(b"<html>autentificare</html>".to_vec())).is_err());
+        assert!(!path.exists(), "o pagină web nu ajunge în cache");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"stricat").unwrap();
+        assert!(load(Some(path.clone()), || Ok(png.clone())).is_ok(), "dala stricată din cache se descarcă din nou");
+        assert!(load(Some(path), || Err("offline".into())).is_ok(), "apoi vine din cache");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn disk_cache_is_pruned_oldest_first_down_to_the_keep_size() {
