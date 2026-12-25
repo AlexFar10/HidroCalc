@@ -32,8 +32,12 @@ pub enum ResultsTab {
 pub struct NetworkUi {
     pub tab: Tab,
     pub results_tab: ResultsTab,
+    /// Capătul traseului din profilul longitudinal (`None` = traseul critic).
+    pub profile_end: Option<String>,
     /// Cerere de a derula pagina la cardul de verificare.
     pub scroll_to_check: bool,
+    /// Debit distribuit de adăugat la toate tronsoanele; îl aplică aplicația, cu anulare.
+    pub fill_flow: Option<f64>,
     pub selected: Option<String>,
     pub error: Option<NetworkError>,
     pub notice: Option<(String, std::time::Instant)>,
@@ -65,6 +69,11 @@ pub enum ExportId {
     Glb,
     Stl,
     DocMemoriu,
+    PdfReport,
+    PdfPlan,
+    Xlsx,
+    Inp,
+    DxfProfile,
 }
 
 impl ExportId {
@@ -76,10 +85,13 @@ impl ExportId {
         match self {
             ExportId::Json => "json",
             ExportId::Png2d | ExportId::Png3d => "png",
-            ExportId::Dxf2d | ExportId::Dxf3d => "dxf",
+            ExportId::Dxf2d | ExportId::Dxf3d | ExportId::DxfProfile => "dxf",
             ExportId::Glb => "glb",
             ExportId::Stl => "stl",
             ExportId::DocMemoriu => "docx",
+            ExportId::PdfReport | ExportId::PdfPlan => "pdf",
+            ExportId::Xlsx => "xlsx",
+            ExportId::Inp => "inp",
         }
     }
     /// Sufixul numelui de fișier (după numele proiectului).
@@ -88,6 +100,11 @@ impl ExportId {
             ExportId::Json => "",
             ExportId::Png2d | ExportId::Dxf2d => " - plan 2D",
             ExportId::DocMemoriu => " - Memoriu tehnic",
+            ExportId::PdfReport => " - Raport",
+            ExportId::PdfPlan => " - Plansa",
+            ExportId::Xlsx => " - Deviz si tabele",
+            ExportId::Inp => " - EPANET",
+            ExportId::DxfProfile => " - Profil longitudinal",
             _ => " - 3D",
         }
     }
@@ -465,6 +482,7 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
     ui.add_space(4.0);
     let area_h = area_height(ui, st.expanded);
     st.canvas.problems = crate::check_ui::problem_sections(p, r);
+    st.canvas.tints = crate::tint::compute(p, r, t, ui.visuals().dark_mode && !st.canvas.is_capturing());
     w::card(ui, |ui| {
         if st.show_3d {
             st.view3d.ui(ui, t, p, area_h);
@@ -606,7 +624,9 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
             }
             if st.error.is_none() {
                 ui.add_space(10.0);
-                let card = ui.scope(|ui| crate::check_ui::card(ui, t, p, r)).response;
+                let card = ui.scope(|ui| crate::check_ui::card(ui, t, p, r));
+                st.fill_flow = card.inner.or(st.fill_flow);
+                let card = card.response;
                 if std::mem::take(&mut st.scroll_to_check) {
                     card.scroll_to_me(Some(egui::Align::TOP));
                 }
@@ -637,15 +657,19 @@ pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net
             }
         } else {
             match net.results_tab {
-                ResultsTab::Network => network_results(ui, t, p, r),
+                ResultsTab::Network => network_results(ui, t, p, r, net),
                 ResultsTab::Cost => {
                     crate::estimate::cost_card(ui, t, p, r);
                     ui.add_space(10.0);
-                    crate::estimate::variants_card(ui, t, p, r, &mut net.variant_name);
+                    if crate::estimate::variants_card(ui, t, p, r, &mut net.variant_name) {
+                        // Alt desen: istoricul „Anulează” și selecția nu mai sunt valabile.
+                        net.canvas = Default::default();
+                        net.selected = None;
+                    }
                 }
                 _ => match &net.error {
                     Some(e) => w::alert(ui, &error_text(t, e), true),
-                    None => crate::check_ui::card(ui, t, p, r),
+                    None => net.fill_flow = crate::check_ui::card(ui, t, p, r),
                 },
             }
         }
@@ -687,7 +711,7 @@ fn summary_metrics(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, n
 }
 
 /// Graficele, tabelul hidraulic și profilul longitudinal.
-fn network_results(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
+fn network_results(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net: &mut NetworkUi) {
     let pl = pal(ui);
     let secs = &p.network_sections;
     let labels: Vec<String> = secs.iter().map(|s| s.name.clone()).collect();
@@ -719,7 +743,9 @@ fn network_results(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResult
         results_table(ui, t, p, None);
     });
     ui.add_space(10.0);
-    crate::estimate::profile_card(ui, t, p, r);
+    if crate::estimate::profile_card(ui, t, p, r, &mut net.profile_end) {
+        net.export_req = Some(vec![ExportId::DxfProfile]);
+    }
 }
 
 /// Panoul de export (pasul 9): secțiuni, bifare pentru export multiplu, rânduri blocate
@@ -728,15 +754,28 @@ fn export_panel(ui: &mut Ui, t: &I18n, p: &ProjectData, st: &mut NetworkUi) {
     #[derive(Clone, Copy, PartialEq)]
     enum Avail {
         Yes,
-        NeedsSchema,
+        No,
     }
     let pl = pal(ui);
     let has_schema = !p.network_schema.is_empty();
-    let drawing = if has_schema { Avail::Yes } else { Avail::NeedsSchema };
+    let when = |ok: bool| if ok { Avail::Yes } else { Avail::No };
+    let drawing = when(has_schema);
+    let network = when(!p.network_sections.is_empty());
     // (secțiune, id, cheie text, disponibilitate)
     type ExportRow = (ExportId, &'static str, Avail);
     let sections: [(&str, Vec<ExportRow>); 3] = [
         ("exp.sectionProject", vec![(ExportId::Json, "json", Avail::Yes)]),
+        (
+            "exp.sectionDocuments",
+            vec![
+                (ExportId::DocMemoriu, "docMemoriu", Avail::Yes),
+                (ExportId::PdfReport, "pdfReport", Avail::Yes),
+                (ExportId::PdfPlan, "pdfPlan", drawing),
+                (ExportId::Xlsx, "xlsx", Avail::Yes),
+                (ExportId::Inp, "inp", network),
+                (ExportId::DxfProfile, "dxfProfile", network),
+            ],
+        ),
         (
             "exp.sectionDrawing",
             vec![
@@ -748,7 +787,6 @@ fn export_panel(ui: &mut Ui, t: &I18n, p: &ProjectData, st: &mut NetworkUi) {
                 (ExportId::Stl, "stl", drawing),
             ],
         ),
-        ("exp.sectionDocuments", vec![(ExportId::DocMemoriu, "docMemoriu", Avail::Yes)]),
     ];
     let available: Vec<ExportId> = sections.iter().flat_map(|(_, rows)| rows.iter()).filter(|(_, _, a)| *a == Avail::Yes).map(|(id, _, _)| *id).collect();
     st.export_sel.retain(|id| available.contains(id));

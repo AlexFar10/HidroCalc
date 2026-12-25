@@ -21,7 +21,98 @@ const DISK_MAX_BYTES: u64 = 500 * 1024 * 1024;
 const DISK_KEEP_BYTES: u64 = 350 * 1024 * 1024;
 pub const USER_AGENT: &str = concat!("HidroCalc/", env!("CARGO_PKG_VERSION"), " (desktop app)");
 
+/// De unde vin dalele hărții de fundal.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum MapSource {
+    #[default]
+    Osm,
+    /// Serviciu de dale ales de utilizator, cu `{z}`, `{x}`, `{y}` în adresă.
+    Url { url: String, attribution: String },
+    /// Fișier MBTiles de pe calculator: merge fără internet.
+    File { path: PathBuf },
+}
+
+impl MapSource {
+    pub fn key(&self) -> &'static str {
+        match self {
+            MapSource::Osm => "osm",
+            MapSource::Url { .. } => "url",
+            MapSource::File { .. } => "file",
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            MapSource::Url { url, .. } => url.starts_with("https://") && ["{z}", "{x}", "{y}"].iter().all(|k| url.contains(k)),
+            _ => true,
+        }
+    }
+
+    fn tile_url(&self, (z, x, y): TileKey) -> Option<String> {
+        match self {
+            MapSource::Osm => Some(format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png")),
+            MapSource::Url { url, .. } if self.is_valid() => Some(url.replace("{z}", &z.to_string()).replace("{x}", &x.to_string()).replace("{y}", &y.to_string())),
+            _ => None,
+        }
+    }
+
+    /// Cache-ul de pe disc al sursei: fiecare adresă are dosarul ei.
+    fn disk_dir(&self) -> Option<PathBuf> {
+        match self {
+            MapSource::Osm => crate::db::cache_dir("osm-tiles"),
+            MapSource::Url { url, .. } => {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                url.hash(&mut h);
+                crate::db::cache_dir(&format!("tiles-{:016x}", h.finish()))
+            }
+            MapSource::File { .. } => None,
+        }
+    }
+}
+
+/// Fișier MBTiles (o bază SQLite cu dale), deschis doar pentru citire.
+struct MbTiles(rusqlite::Connection);
+
+impl MbTiles {
+    fn open(path: &std::path::Path) -> Result<Self, String> {
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map(Self).map_err(|e| e.to_string())
+    }
+
+    fn meta(&self, name: &str) -> Option<String> {
+        self.0.query_row("SELECT value FROM metadata WHERE name = ?1", [name], |r| r.get(0)).ok()
+    }
+
+    /// `None` = dala nu e în fișier.
+    fn tile(&self, (z, x, y): TileKey) -> Result<Option<Vec<u8>>, String> {
+        // MBTiles numără rândurile de jos în sus.
+        let row = (1i64 << z) - 1 - y as i64;
+        match self.0.query_row("SELECT tile_data FROM tiles WHERE zoom_level = ?1 AND tile_column = ?2 AND tile_row = ?3", [z as i64, x as i64, row], |r| r.get(0)) {
+            Ok(b) => Ok(Some(b)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn zoom_range(&self) -> (f64, f64) {
+        let (lo, hi) = self.0.query_row("SELECT MIN(zoom_level), MAX(zoom_level) FROM tiles", [], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))).unwrap_or((None, None));
+        (lo.unwrap_or(0).clamp(0, 22) as f64, hi.unwrap_or(19).clamp(0, 22) as f64)
+    }
+}
+
+/// Fișierul are dale imagine (cele vectoriale nu se pot desena).
+pub fn check_mbtiles(path: &std::path::Path) -> Result<(), String> {
+    let f = MbTiles::open(path)?;
+    let sample: Vec<u8> = f.0.query_row("SELECT tile_data FROM tiles LIMIT 1", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    decode(&sample).map(|_| ())
+}
+
+/// Rezultatul unei cereri: `Ok(None)` = sursa nu are dala.
+type Loaded = Result<Option<ColorImage>, String>;
+
 enum Entry {
+    /// Sursa nu are această dală; nu e o eroare.
+    Missing,
     Ready(TextureHandle, u64),
     Error(Instant),
 }
@@ -31,28 +122,29 @@ pub struct TileCache {
     inflight: HashSet<TileKey>,
     req_tx: Sender<TileKey>,
     /// `None` = cererea a fost abandonată (dala nu mai era pe ecran când i-a venit rândul).
-    res_rx: Receiver<(TileKey, Option<Result<ColorImage, String>>)>,
+    res_rx: Receiver<(TileKey, Option<Loaded>)>,
     /// Dalele cerute în cadrul curent; firele de lucru sar peste cele care nu mai sunt aici,
     /// ca la deplasarea rapidă a hărții să nu se descarce dale deja ieșite din ecran.
     wanted: Arc<Mutex<HashSet<TileKey>>>,
     clock: u64,
-}
-
-fn disk_dir() -> Option<PathBuf> {
-    crate::db::cache_dir("osm-tiles")
+    source: MapSource,
+    zoom_range: (f64, f64),
+    attribution: String,
 }
 
 fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
-    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?.to_rgba8();
+    // O dală are cel mult 1024 px; ceva mai mare nu e o dală.
+    if img.width() > 1024 || img.height() > 1024 {
+        return Err(format!("dală de {}×{} px", img.width(), img.height()));
+    }
     Ok(ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
 }
 
-fn download(key: TileKey, agent: &ureq::Agent) -> Result<Vec<u8>, String> {
-    let (z, x, y) = key;
-    let url = format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
-    let resp = agent.get(&url).call().map_err(|e| e.to_string())?;
+fn download(url: &str, agent: &ureq::Agent) -> Result<Vec<u8>, String> {
+    let resp = agent.get(url).call().map_err(|e| e.to_string())?;
     let mut b = Vec::new();
-    std::io::Read::read_to_end(&mut resp.into_reader(), &mut b).map_err(|e| e.to_string())?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(resp.into_reader(), 8 * 1024 * 1024), &mut b).map_err(|e| e.to_string())?;
     Ok(b)
 }
 
@@ -111,9 +203,9 @@ fn prune_disk_cache(dir: &std::path::Path, max: u64, keep: u64) -> usize {
 }
 
 impl TileCache {
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context, source: MapSource) -> Self {
         // Curățarea cache-ului de pe disc, o dată la pornire, pe un fir separat.
-        if let Some(dir) = disk_dir() {
+        if let Some(dir) = source.disk_dir() {
             std::thread::spawn(move || {
                 let n = prune_disk_cache(&dir, DISK_MAX_BYTES, DISK_KEEP_BYTES);
                 if n > 0 {
@@ -130,7 +222,9 @@ impl TileCache {
             let rx = Arc::clone(&req_rx);
             let tx = res_tx.clone();
             let ctx = ctx.clone();
+            let source = source.clone();
             std::thread::spawn(move || {
+                let file = if let MapSource::File { path } = &source { Some(MbTiles::open(path)) } else { None };
                 let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).user_agent(USER_AGENT).build();
                 loop {
                     let key = match rx.lock() {
@@ -141,9 +235,14 @@ impl TileCache {
                         Err(_) => return,
                     };
                     let still_wanted = wanted.lock().map(|w| w.contains(&key)).unwrap_or(true);
-                    let res = still_wanted.then(|| {
-                        let (z, x, y) = key;
-                        load(disk_dir().map(|d| d.join(format!("{z}/{x}/{y}.png"))), || download(key, &agent))
+                    let res = still_wanted.then(|| match (&file, source.tile_url(key)) {
+                        (Some(Ok(f)), _) => f.tile(key).and_then(|b| b.map(|b| decode(&b)).transpose()),
+                        (Some(Err(e)), _) => Err(e.clone()),
+                        (None, Some(url)) => {
+                            let (z, x, y) = key;
+                            load(source.disk_dir().map(|d| d.join(format!("{z}/{x}/{y}.png"))), || download(&url, &agent)).map(Some)
+                        }
+                        (None, None) => Err("sursă de hartă invalidă".into()),
                     });
                     if tx.send((key, res)).is_err() {
                         return;
@@ -152,7 +251,25 @@ impl TileCache {
                 }
             });
         }
-        Self { entries: HashMap::new(), inflight: HashSet::new(), req_tx, res_rx, wanted, clock: 0 }
+        let (zoom_range, attribution) = match &source {
+            MapSource::Osm => ((0.0, 19.0), "© OpenStreetMap contributors".to_string()),
+            MapSource::Url { attribution, .. } => ((0.0, 19.0), attribution.clone()),
+            MapSource::File { path } => MbTiles::open(path).map_or(((0.0, 19.0), String::new()), |f| (f.zoom_range(), f.meta("attribution").unwrap_or_default())),
+        };
+        Self { entries: HashMap::new(), inflight: HashSet::new(), req_tx, res_rx, wanted, clock: 0, source, zoom_range, attribution }
+    }
+
+    pub fn source(&self) -> &MapSource {
+        &self.source
+    }
+
+    /// Nivelurile de zoom pe care le are sursa.
+    pub fn zoom_range(&self) -> (f64, f64) {
+        self.zoom_range
+    }
+
+    pub fn attribution(&self) -> &str {
+        &self.attribution
     }
 
     /// Preia dalele sosite de la firele de lucru.
@@ -165,7 +282,8 @@ impl TileCache {
             let Some(res) = res else { continue };
             self.clock += 1;
             let entry = match res {
-                Ok(img) => Entry::Ready(ctx.load_texture(format!("osm-{}-{}-{}", key.0, key.1, key.2), img, TextureOptions::LINEAR), self.clock),
+                Ok(None) => Entry::Missing,
+                Ok(Some(img)) => Entry::Ready(ctx.load_texture(format!("osm-{}-{}-{}", key.0, key.1, key.2), img, TextureOptions::LINEAR), self.clock),
                 Err(e) => {
                     log::warn!("dală OSM {key:?}: {e}");
                     Entry::Error(Instant::now())
@@ -191,6 +309,7 @@ impl TileCache {
                 *used = now;
                 return Some(tex.id());
             }
+            Some(Entry::Missing) => return None,
             Some(Entry::Error(at)) if at.elapsed() < ERROR_RETRY => return None,
             _ => {}
         }
@@ -220,6 +339,38 @@ impl TileCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mbtiles_are_read_from_the_bottom_row_up() {
+        let dir = std::env::temp_dir().join(format!("hidrocalc-mb-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sat.mbtiles");
+        let mut jpg = Vec::new();
+        image::RgbImage::new(8, 8).write_to(&mut std::io::Cursor::new(&mut jpg), image::ImageFormat::Jpeg).unwrap();
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE metadata (name TEXT, value TEXT); CREATE TABLE tiles (zoom_level INT, tile_column INT, tile_row INT, tile_data BLOB); INSERT INTO metadata VALUES ('attribution', 'Test');",
+        )
+        .unwrap();
+        assert!(check_mbtiles(&path).is_err(), "fără dale");
+        c.execute("INSERT INTO tiles VALUES (3, 1, 7, ?1)", [&jpg]).unwrap();
+        assert_eq!(check_mbtiles(&path), Ok(()));
+        let f = MbTiles::open(&path).unwrap();
+        assert!(f.tile((3, 1, 0)).unwrap().is_some() && f.tile((3, 1, 7)).unwrap().is_none());
+        assert_eq!((f.zoom_range(), f.meta("attribution").as_deref()), ((3.0, 3.0), Some("Test")));
+        c.execute("UPDATE tiles SET tile_data = ?1", [&b"vector"[..]]).unwrap();
+        assert!(check_mbtiles(&path).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn custom_sources_need_a_complete_secure_address() {
+        let url = |u: &str| MapSource::Url { url: u.into(), attribution: String::new() };
+        assert!(!url("http://a.ro/{z}/{x}/{y}.png").is_valid() && !url("https://a.ro/{z}/{x}.png").is_valid());
+        let ok = url("https://a.ro/{z}/{y}/{x}.jpg?key=1");
+        assert_eq!(ok.tile_url((5, 6, 7)).as_deref(), Some("https://a.ro/5/7/6.jpg?key=1"));
+        assert_ne!(ok.disk_dir(), url("https://b.ro/{z}/{y}/{x}.jpg").disk_dir());
+    }
 
     #[test]
     fn broken_tiles_are_not_cached_and_are_downloaded_again() {

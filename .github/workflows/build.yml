@@ -1,6 +1,7 @@
 # Construiește aplicația pentru macOS (.dmg, Apple Silicon) și
 # Windows (.zip cu HidroCalc.exe).
 #
+# - la fiecare push pe main și la pull request rulează doar testele;
 # - pornire manuală: tab-ul Actions → „Build” → „Run workflow” (fișierele apar la Artifacts);
 # - la un tag `v*` (ex. `git tag v0.2.0 && git push origin v0.2.0`) se publică și un Release.
 #
@@ -12,10 +13,17 @@ name: Build
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ["v*"]
+  pull_request:
+
+# Un push nou oprește testele celui vechi de pe aceeași ramură.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -50,6 +58,10 @@ jobs:
   macos:
     name: macOS (Apple Silicon)
     needs: [test, test-app]
+    # Aplicațiile se construiesc doar la cerere sau la un tag.
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    permissions:
+      contents: write
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -108,6 +120,10 @@ jobs:
   windows:
     name: Windows (x64)
     needs: [test, test-app]
+    # Aplicațiile se construiesc doar la cerere sau la un tag.
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+    permissions:
+      contents: write
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

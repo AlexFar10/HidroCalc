@@ -1641,10 +1641,12 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 name = "hidro-core"
 version = "0.2.0"
 dependencies = [
+ "flate2",
  "png 0.17.16",
  "roxmltree",
  "serde",
  "serde_json",
+ "ttf-parser",
  "ureq",
  "zip",
 ]
@@ -1810,6 +1812,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

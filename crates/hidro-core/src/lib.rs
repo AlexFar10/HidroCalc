@@ -11,6 +11,7 @@
 //! - [`defaults`] — valori implicite normative
 //! - [`export`] — date pentru documente, cantități, DXF, Memoriu tehnic (.docx)
 //! - [`geo`] — Web Mercator (dale OSM), ancora hărții, Stereo 70 → WGS84
+//! - [`gis`], [`import_net`] — import de trasee (DXF, GeoJSON, Shapefile, EPANET)
 //! - [`topo`] — import puncte topo (CSV/GPX/KML, Stereo 70)
 //! - [`terrain`] — completarea automată a cotelor (DEM + topo)
 //! - [`elevation`] — cote de teren din DEM (dale Terrarium/SRTM, cu cache pe disc)
@@ -21,6 +22,8 @@ pub mod defaults;
 pub mod elevation;
 pub mod export;
 pub mod geo;
+pub mod gis;
+pub mod import_net;
 pub mod model;
 pub mod pipeline;
 pub mod progress;

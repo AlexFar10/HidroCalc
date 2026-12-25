@@ -2,6 +2,17 @@
 
 ## Nelansat
 
+**Funcții noi**
+- Proiecte: coș cu „Anulează” și recuperare 30 de zile, duplicare, căutare și sortare, proiecte recente în meniu.
+- Copie de siguranță zilnică a tuturor proiectelor (ultimele 14) și recuperarea unui proiect din ea.
+- Istoric: versiuni automate și cu nume, care se pot readuce.
+- Desen colorat după viteză, presiune sau diametru, cu legendă.
+- Debitul distribuit lipsă se completează cu un click; variantele salvate se pot redeschide.
+- Exporturi: Excel (cu formule), EPANET (.inp), raport PDF, planșă A3 cu cartuș, profil longitudinal DXF pe orice traseu.
+- Importuri: trasee din DXF, GeoJSON și Shapefile, orientate dinspre rezervor; rețele EPANET ca proiecte noi.
+- Harta poate veni de la un serviciu de satelit ales de utilizator sau dintr-un fișier MBTiles, fără internet.
+- Fișierele importate au limite de mărime. Testele rulează pe GitHub la fiecare push.
+
 **Calcul**
 - Verificarea rețelei (pașii 8 și 9, memoriu): presiunea la fiecare nod, traseul cel mai dezavantajat și avertismente.
 - Hidranții nu se mai adună toți: pe fiecare tronson se iau cel mult câte incendii simultane sunt alese. **Diametrele din proiectele existente cu mai mulți hidranți pot scădea.**
@@ -12,6 +23,7 @@
 
 **Interfață**
 - Bara de pași e mare și centrată, cu numele sub cercuri; arată ce e completat, de verificat sau gol. În ferestre înguste rămâne doar numele pasului curent.
+- Ferestrele (ajutor, istoric, copii de siguranță, import) au aspectul paginilor și se închid cu Esc. Starea salvării e în bara laterală.
 - Ecranul de start are aceeași bară laterală ca proiectele și arată stadiul fiecărui proiect. Clickul pe logo duce din nou la el.
 - Paginile se rearanjează pe lățimea ferestrei: câmpurile trec pe mai puține coloane, fără derulare laterală.
 - Paletă nouă, „grafit și oțel”: griuri neutre cu un accent stins, și pe desen, grafice și vederea 3D (inclusiv exporturile 3D).

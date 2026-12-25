@@ -299,6 +299,11 @@ fn keyboard_navigation_works() {
     h.key_press(egui::Key::F1);
     h.run_steps(2);
     assert!(!h.state().show_help);
+    h.key_press(egui::Key::F1);
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!h.state().show_help, "Esc închide fereastra");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Tronson").focus();
     h.run_steps(1);
     h.key_press(egui::Key::Enter);
@@ -746,17 +751,19 @@ fn results_tabs_narrow_bar_and_empty_project() {
     h.run_steps(20);
     assert!(h.get_by_label("Verificarea rețelei").rect().min.y < before.min(880.0), "cardul de verificare trebuie adus în ecran");
 
-    // Fereastra minimă: săgeata, pașii și starea salvării nu se suprapun.
+    // Fereastra minimă: butoanele și pașii nu se suprapun, iar cercurile sunt la nivelul săgeților.
     h.state_mut().project.as_mut().unwrap().current_step = 4;
     h.set_size(egui::vec2(960.0, 640.0));
     h.run_steps(4);
     assert!(h.state_mut().flush());
     h.run_steps(4);
     h.render().unwrap().save(out.join("narrow-960.png")).unwrap();
+    assert!(h.get_by_label("✓ Salvat").rect().right() < SIDEBAR_W);
     let steps: Vec<egui::Rect> = I18n::new(Lang::Ro).list("steps.names").iter().enumerate().map(|(i, name)| h.get_by_label_contains(&format!("{}. {name} ·", i + 1)).rect()).collect();
     let next = h.get_by_role_and_label(egui::accesskit::Role::Button, "→").rect();
-    let saved = h.get_by_label("✓ Salvat").rect();
-    assert!(steps.windows(2).all(|w| w[0].right() <= w[1].left()) && steps[8].right() <= next.left() && next.right() <= saved.left(), "{steps:?} {next:?} {saved:?}");
+    let prev = h.get_by_role_and_label(egui::accesskit::Role::Button, "←").rect();
+    assert!(steps.windows(2).all(|w| w[0].right() <= w[1].left() + 0.1) && prev.right() <= steps[0].left() && steps[8].right() <= next.left() && next.right() <= 960.0, "{prev:?} {steps:?} {next:?}");
+    assert!((prev.center().x + next.center().x - SIDEBAR_W - 960.0).abs() < 2.0, "grupul e centrat: {prev:?} {next:?}");
 
     // Proiect gol: fără cifre care par reale, cu îndrumare spre pasul care lipsește.
     h.state_mut().create_project();
@@ -858,15 +865,219 @@ fn home_lists_projects_with_their_progress() {
     h.render().unwrap().save(out.join("home-progress-small.png")).unwrap();
     h.set_size(egui::vec2(1360.0, 880.0));
     h.run_steps(4);
-    // Ștergerea cere confirmare și nu deschide proiectul.
+    // Căutarea ignoră diacriticele; ștergerea se poate anula și nu deschide proiectul.
+    h.state_mut().home_query = "stefanesti".into();
+    h.run_steps(2);
+    assert!(h.query_by_label("Deschide Sat nou").is_none() && h.query_by_label("Deschide Alimentare cu apă sat Ștefănești").is_some());
+    h.state_mut().home_query.clear();
+    h.run_steps(2);
     h.get_all_by_role_and_label(button, "Șterge").last().unwrap().click();
     h.run_steps(3);
-    assert_eq!((h.state().projects.len(), h.state().project.is_none()), (2, true));
-    h.get_by_role_and_label(button, "Confirmă ștergerea").click();
+    assert_eq!((h.state().projects.len(), h.state().trash.len(), h.state().project.is_none()), (1, 1, true));
+    h.get_by_role_and_label(button, "Anulează").click();
     h.run_steps(3);
-    assert_eq!((h.state().projects.len(), h.state().project.is_none()), (1, true));
+    assert_eq!((h.state().projects.len(), h.state().trash.len()), (2, 0));
+    h.get_all_by_role_and_label(button, "Duplică").next().unwrap().click();
+    h.run_steps(3);
+    assert!(h.state().projects.iter().any(|e| e.name == "Alimentare cu apă sat Ștefănești (copie)"));
     h.get_by_role_and_label(button, "Deschide Alimentare cu apă sat Ștefănești").click();
     h.run_steps(3);
     assert!(h.state().project.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Istoricul: o versiune cu nume se poate readuce, iar starea dinainte rămâne în istoric.
+#[test]
+fn history_window_restores_a_named_version() {
+    use egui_kittest::kittest::Queryable;
+    let dir = std::env::temp_dir().join(format!("hidrocalc-hwin-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let button = egui::accesskit::Role::Button;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1360.0, 880.0))
+        .wgpu()
+        .build_eframe(|cc| HidroApp::with_db(cc, Settings { dark: true, ..Default::default() }, Db::open(&dir.join("h.db"))));
+    sample(h.state_mut());
+    h.run_steps(2);
+    h.get_by_role_and_label(button, "Istoric").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(button, "Păstrează versiunea").click();
+    h.run_steps(3);
+    h.render().unwrap().save(out.join("history.png")).unwrap();
+    h.state_mut().project.as_mut().unwrap().general.name = "Altceva".into();
+    h.get_all_by_role_and_label(button, "Readu").next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(h.state().project.as_ref().unwrap().general.name, "Alimentare cu apă sat Ștefănești");
+    let app = h.state_mut();
+    let id = app.project.as_ref().unwrap().id.clone();
+    let db = app.db.as_ref().unwrap();
+    let before = db.versions(&id).unwrap().into_iter().find(|v| v.label.as_deref() == Some("Înainte de readucere")).unwrap();
+    assert_eq!(db.load_version(before.vid).unwrap().general.name, "Altceva");
+    app.open_backups();
+    h.run_steps(3);
+    h.render().unwrap().save(out.join("backups.png")).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Documentele proiectului demonstrativ se generează și se scriu lângă capturi, pentru verificare vizuală.
+#[test]
+fn documents_are_generated_for_the_sample_project() {
+    let dir = std::env::temp_dir().join(format!("hidrocalc-docs-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 880.0)).build_eframe(|cc| HidroApp::with_db(cc, Settings::default(), Db::open(&dir.join("d.db"))));
+    sample(h.state_mut());
+    h.run_steps(3);
+    let app = h.state();
+    for (id, magic) in [(ExportId::PdfReport, &b"%PDF"[..]), (ExportId::PdfPlan, b"%PDF"), (ExportId::Xlsx, b"PK"), (ExportId::Inp, b"[TITLE]"), (ExportId::DxfProfile, b"  0")] {
+        let bytes = app.export_bytes(id).unwrap_or_else(|e| panic!("{id:?}: {e}"));
+        assert!(bytes.starts_with(magic), "{id:?}");
+        // Cheile de traducere lipsă ar apărea ca atare în document.
+        assert!(!String::from_utf8_lossy(&bytes).contains("export."), "{id:?}: text netradus");
+        std::fs::write(out.join(format!("doc{}.{}", id.file_suffix().replace(' ', ""), id.ext())), bytes).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Import GeoJSON în desen, cu tabelul completat; apoi „Anulează” readuce desenul.
+#[test]
+fn imported_lines_become_sections() {
+    use egui_kittest::kittest::Queryable;
+    let dir = std::env::temp_dir().join(format!("hidrocalc-imp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1360.0, 880.0))
+        .wgpu()
+        .build_eframe(|cc| HidroApp::with_db(cc, Settings { dark: true, ..Default::default() }, Db::open(&dir.join("i.db"))));
+    h.state_mut().create_project();
+    h.state_mut().project.as_mut().unwrap().current_step = 8;
+    h.run_steps(3);
+    let json = br#"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[0,0],[300,0]]}},{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[[150,0.2],[150,120]]}}]}"#;
+    h.state_mut().load_lines_for_test("strazi.geojson", json);
+    h.run_steps(3);
+    h.render().unwrap().save(out.join("import-window.png")).unwrap();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Adaugă 2 linii").click();
+    h.run_steps(4);
+    let p = h.state().project.as_ref().unwrap();
+    assert_eq!((p.network_schema.len(), p.network_sections.len()), (3, 3));
+    assert_eq!(p.network_sections.iter().filter(|s| s.parent_section_id.is_none()).count(), 1);
+    h.render().unwrap().save(out.join("import-result.png")).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// O rețea mare rămâne fluentă la pasul 8.
+#[test]
+fn large_networks_stay_responsive() {
+    let dir = std::env::temp_dir().join(format!("hidrocalc-big-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 880.0)).build_eframe(|cc| HidroApp::with_db(cc, Settings::default(), Db::open(&dir.join("b.db"))));
+    let app = h.state_mut();
+    app.create_project();
+    let p = app.project.as_mut().unwrap();
+    let line = |a: (f64, f64), b: (f64, f64)| hidro_core::gis::Line { layer: String::new(), name: None, pts: vec![a, b] };
+    let mut lines = Vec::new();
+    for i in 0..500 {
+        let x = i as f64 * 50.0;
+        lines.push(line((x, 0.0), (x + 50.0, 0.0)));
+        lines.push(line((x, 0.0), (x, 80.0)));
+    }
+    let mut id = || uuid::Uuid::new_v4().to_string();
+    hidro_core::import_net::add_lines(p, lines, hidro_core::gis::Coords::Local, (0.0, 0.0), 0.5, &mut id);
+    p.network_sections = hidro_core::schema::build_sections_from_schema(&p.network_schema, &[], 1000.0, &mut id);
+    assert_eq!(p.network_sections.len(), 1000);
+    p.current_step = 8;
+    h.run_steps(3);
+    let start = Instant::now();
+    h.run_steps(5);
+    let per_frame = start.elapsed() / 5;
+    println!("1000 de tronsoane: {per_frame:?} pe cadru (dev)");
+    assert!(per_frame < Duration::from_millis(1500), "{per_frame:?} pe cadru");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Desenul colorat după presiune, cu legendă, și debitul completat cu un click (cu anulare).
+#[test]
+fn coloured_plan_and_one_click_flow() {
+    use egui_kittest::kittest::Queryable;
+    let dir = std::env::temp_dir().join(format!("hidrocalc-tint-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let button = egui::accesskit::Role::Button;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1360.0, 1700.0))
+        .wgpu()
+        .build_eframe(|cc| HidroApp::with_db(cc, Settings { dark: true, ..Default::default() }, Db::open(&dir.join("t.db"))));
+    sample(h.state_mut());
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.current_step = 8;
+    crate::tint::ColorBy::Pressure.store(p);
+    let before: Vec<f64> = p.network_sections.iter().map(|s| s.q_linear).collect();
+    h.run_steps(3);
+    h.get_by_role_and_label(button, "Completează debitul distribuit").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("✓ Rețea verificată").is_some(), "debitul completat rezolvă avertismentul");
+    h.render().unwrap().save(out.join("step8-tint.png")).unwrap();
+    h.get_by_role_and_label(button, "Anulează").click();
+    h.run_steps(3);
+    let after: Vec<f64> = h.state().project.as_ref().unwrap().network_sections.iter().map(|s| s.q_linear).collect();
+    assert_eq!(after, before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Rețeaua exportată pentru EPANET se poate importa înapoi ca proiect nou, salvat.
+#[test]
+fn epanet_file_becomes_a_project() {
+    let dir = std::env::temp_dir().join(format!("hidrocalc-inp-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 880.0)).build_eframe(|cc| HidroApp::with_db(cc, Settings::default(), Db::open(&dir.join("e.db"))));
+    let app = h.state_mut();
+    sample(app);
+    let mut p = app.project.clone().unwrap();
+    hidro_core::pipeline::compute_network(&mut p).unwrap();
+    let r = hidro_core::pipeline::compute(&p);
+    let inp = hidro_core::export::epanet::export(&p, &r, crate::canvas::scale_ratio(&p)).unwrap();
+    let file = dir.join("retea.inp");
+    std::fs::write(&file, inp).unwrap();
+    app.import_epanet(&file);
+    let q = app.project.clone().unwrap();
+    assert_ne!(q.id, p.id);
+    let total = |p: &ProjectData| p.network_sections.iter().map(|s| s.length).sum::<f64>();
+    assert_eq!(q.network_sections.len(), p.network_sections.len());
+    assert!((total(&q) - total(&p)).abs() < 1.0, "{} față de {}", total(&q), total(&p));
+    assert!(app.db.as_ref().unwrap().load(&q.id).is_ok());
+    std::fs::write(&file, "nu e EPANET").unwrap();
+    app.import_epanet(&file);
+    assert_eq!(app.project.as_ref().unwrap().id, q.id, "un fișier greșit nu schimbă proiectul deschis");
+    h.run_steps(3);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Sursa de hartă aleasă de utilizator, cu câmpurile ei.
+#[test]
+fn custom_map_source_fields() {
+    let dir = std::env::temp_dir().join(format!("hidrocalc-src-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    // Adresă care nu există: testul nu contactează niciun serviciu real.
+    let source = crate::tiles::MapSource::Url { url: "https://localhost:9/{z}/{x}/{y}.jpg".into(), attribution: "© Furnizor".into() };
+    let settings = Settings { dark: true, map_source: source.clone(), ..Default::default() };
+    let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 1700.0)).wgpu().build_eframe(|cc| HidroApp::with_db(cc, settings, Db::open(&dir.join("s.db"))));
+    sample(h.state_mut());
+    let p = h.state_mut().project.as_mut().unwrap();
+    p.current_step = 8;
+    p.network_canvas_settings.map_anchor = Some(hidro_core::geo::MapAnchor { lat: 45.7537, lng: 21.2257, world_x: 0.0, world_y: 0.0, tile_zoom: 17.0 });
+    p.network_canvas_settings.set("autoTerrainCota", serde_json::json!(false));
+    h.run_steps(3);
+    h.state_mut().net_ui.canvas.map.open = true;
+    h.run_steps(4);
+    h.render().unwrap().save(out.join("map-source.png")).unwrap();
+    assert_eq!(h.state().settings.map_source, source, "sursa rămâne cea aleasă");
     let _ = std::fs::remove_dir_all(dir);
 }

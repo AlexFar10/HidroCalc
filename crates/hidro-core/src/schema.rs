@@ -67,16 +67,40 @@ pub fn section_for<'a>(tr: &SchemaElement, sections: &'a [NetworkSection]) -> Op
     })
 }
 
+/// Ca [`section_for`], pentru multe căutări la rând (desenul întreg, la fiecare cadru).
+pub struct SectionIndex<'a> {
+    by_schema: std::collections::HashMap<&'a str, &'a NetworkSection>,
+    /// Proiectele vechi leagă tronsoanele după nume.
+    unlinked: Vec<&'a NetworkSection>,
+}
+
+impl<'a> SectionIndex<'a> {
+    pub fn new(sections: &'a [NetworkSection]) -> Self {
+        Self {
+            by_schema: sections.iter().rev().filter_map(|s| Some((s.schema_id.as_deref()?, s))).collect(),
+            unlinked: sections.iter().filter(|s| s.schema_id.is_none() && s.group.as_deref().unwrap_or("").is_empty()).collect(),
+        }
+    }
+
+    pub fn get(&self, tr: &SchemaElement) -> Option<&'a NetworkSection> {
+        self.by_schema.get(tr.id.as_str()).copied().or_else(|| {
+            let label = tr.label.as_deref()?;
+            self.unlinked.iter().find(|s| s.name == label).copied()
+        })
+    }
+}
+
 /// Numele tronsoanelor de calcul legate de desen urmează etichetele din desen.
 pub fn sync_section_names(schema: &[SchemaElement], sections: &mut [NetworkSection]) {
     if sections.iter().all(|s| s.schema_id.is_none()) {
         return;
     }
-    for (el, _) in flatten_with_group(schema) {
-        let (SchemaKind::Tronson, Some(label)) = (el.kind, &el.label) else { continue };
-        if let Some(s) = sections.iter_mut().find(|s| s.schema_id.as_deref() == Some(el.id.as_str())) {
-            if &s.name != label {
-                s.name = label.clone();
+    let all = flatten_with_group(schema);
+    let labels: std::collections::HashMap<&str, &String> = all.iter().filter(|(el, _)| el.kind == SchemaKind::Tronson).filter_map(|(el, _)| Some((el.id.as_str(), el.label.as_ref()?))).collect();
+    for s in sections {
+        if let Some(label) = s.schema_id.as_deref().and_then(|id| labels.get(id)) {
+            if s.name != **label {
+                s.name = (*label).clone();
             }
         }
     }
@@ -156,8 +180,9 @@ pub fn build_sections_from_schema(schema: &[SchemaElement], existing: &[NetworkS
 
     let mpp = meters_per_px(scale_ratio);
     let mut matched = std::collections::HashSet::new();
+    let by_schema: std::collections::HashMap<&str, &NetworkSection> = existing.iter().rev().filter_map(|s| Some((s.schema_id.as_deref()?, s))).collect();
     // Întâi legăturile după id, apoi (pentru restul) după nume.
-    let mut prev_of: Vec<Option<&NetworkSection>> = tronsoane.iter().map(|(tr, _)| existing.iter().find(|s| s.schema_id.as_deref() == Some(tr.id.as_str()) && matched.insert(s.id.clone()))).collect();
+    let mut prev_of: Vec<Option<&NetworkSection>> = tronsoane.iter().map(|(tr, _)| by_schema.get(tr.id.as_str()).copied().filter(|s| matched.insert(s.id.clone()))).collect();
     for (i, (tr, _)) in tronsoane.iter().enumerate() {
         if prev_of[i].is_none() {
             let name = tr.label.as_deref().unwrap_or("Tr");
@@ -185,15 +210,21 @@ pub fn build_sections_from_schema(schema: &[SchemaElement], existing: &[NetworkS
         .collect();
 
     let ids: Vec<String> = sections.iter().map(|s| s.id.clone()).collect();
+    // Capetele aval, pe o grilă cât toleranța: fiecare tronson își caută părintele doar printre vecini.
+    let cell = |p: (f64, f64)| ((p.0 / CONNECT_TOLERANCE).floor() as i64, (p.1 / CONNECT_TOLERANCE).floor() as i64);
+    let mut ends: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    for (j, (tr, _)) in tronsoane.iter().enumerate() {
+        ends.entry(cell(tronson_end(tr))).or_default().push(j);
+    }
     for (i, (tr, _)) in tronsoane.iter().enumerate() {
         let start = (tr.x, tr.y);
         let mut parent = None;
-        // 1) începutul tronsonului e lângă capătul aval al altui tronson
-        for (j, (other, _)) in tronsoane.iter().enumerate() {
-            if other.id != tr.id && dist(tronson_end(other), start) < CONNECT_TOLERANCE {
-                parent = Some(ids[j].clone());
-                break;
-            }
+        // 1) începutul tronsonului e lângă capătul aval al altui tronson (cel mai apropiat)
+        let (cx, cy) = cell(start);
+        let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).filter_map(|c| ends.get(&c)).flatten();
+        let hit = near.filter(|&&j| j != i).map(|&j| (j, dist(tronson_end(tronsoane[j].0), start))).filter(|h| h.1 < CONNECT_TOLERANCE);
+        if let Some((j, _)) = hit.min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))) {
+            parent = Some(ids[j].clone());
         }
         // 2) începutul e lângă un nod la care ajunge capătul aval al altui tronson
         if parent.is_none() {
@@ -268,10 +299,10 @@ pub fn table_is_stale(schema: &[SchemaElement], sections: &[NetworkSection], sca
         return true;
     }
     let fresh = build_sections_from_schema(schema, sections, scale_ratio, String::new);
+    let fresh: std::collections::HashMap<&str, &NetworkSection> = fresh.iter().map(|f| (f.id.as_str(), f)).collect();
     sections.iter().filter(|s| s.schema_id.is_some()).any(|s| {
         fresh
-            .iter()
-            .find(|f| f.id == s.id)
+            .get(s.id.as_str())
             .is_none_or(|f| (f.length - s.length).abs() > 0.05 || f.has_hydrant != s.has_hydrant || (f.drawn_parent != s.drawn_parent && f.parent_section_id != s.parent_section_id))
     })
 }
@@ -283,6 +314,7 @@ pub fn unconnected_sections(schema: &[SchemaElement], sections: &[NetworkSection
     let ids: std::collections::HashSet<&str> = sections.iter().map(|s| s.id.as_str()).collect();
     let all = flatten_with_group(schema);
     let sources: Vec<&(&SchemaElement, String)> = all.iter().filter(|(e, _)| matches!(e.kind, SchemaKind::Rezervor | SchemaKind::Sursa)).collect();
+    let by_id: std::collections::HashMap<&str, &(&SchemaElement, String)> = all.iter().map(|x| (x.0.id.as_str(), x)).collect();
     let near_box = |e: &SchemaElement, x: f64, y: f64| {
         let (w, h) = (e.w.unwrap_or(BOX_W), e.h.unwrap_or(BOX_H));
         let dx = ((x - e.x).abs() - w / 2.0).max(0.0);
@@ -293,7 +325,7 @@ pub fn unconnected_sections(schema: &[SchemaElement], sections: &[NetworkSection
         .iter()
         .filter(|s| s.parent_section_id.as_deref().is_none_or(|p| !ids.contains(p)))
         .filter_map(|s| {
-            let (el, group) = all.iter().find(|(e, _)| s.schema_id.as_deref() == Some(e.id.as_str()))?;
+            let (el, group) = by_id.get(s.schema_id.as_deref()?)?;
             Some((s, sources.iter().any(|(src, g)| g == group && near_box(src, el.x, el.y))))
         })
         .collect();

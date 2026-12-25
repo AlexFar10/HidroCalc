@@ -244,6 +244,38 @@ pub fn section_title(ui: &mut Ui, text: &str) {
     ui.add_space(4.0);
 }
 
+/// Fereastră peste aplicație, cu aspectul paginilor: titlu la stânga, conținut pe carduri, restul
+/// estompat. Se închide din ✕, cu Esc sau cu un click în afara ei. Întoarce `false` la închidere.
+pub fn dialog(ctx: &egui::Context, title: &str, close_tip: &str, size: egui::Vec2, add: impl FnOnce(&mut Ui)) -> bool {
+    const MARGIN: i8 = 20;
+    let p = crate::theme::palette(ctx);
+    let room = ctx.content_rect().size() - egui::Vec2::splat(2.0 * MARGIN as f32 + 32.0);
+    let size = size.min(room);
+    let frame = egui::Frame::new().fill(p.bg).stroke(Stroke::new(1.0, p.border_strong)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(MARGIN));
+    let modal = egui::Modal::new(egui::Id::unique(title)).frame(frame).show(ctx, |ui| {
+        ui.set_width(size.x);
+        ui.set_max_height(size.y);
+        let closed = ui
+            .horizontal(|ui| {
+                ui.label(RichText::new(title).size(21.0).strong().color(p.ink));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    icon_button(ui, close_tip, |pt, r, col, _bg| {
+                        let r = egui::Rect::from_center_size(r.center(), egui::Vec2::splat(10.0));
+                        pt.line_segment([r.left_top(), r.right_bottom()], Stroke::new(1.5, col));
+                        pt.line_segment([r.right_top(), r.left_bottom()], Stroke::new(1.5, col));
+                    })
+                    .clicked()
+                })
+                .inner
+            })
+            .inner;
+        ui.add_space(8.0);
+        add(ui);
+        closed
+    });
+    !(modal.inner || modal.should_close())
+}
+
 /// Eticheta unui câmp; întoarce id-ul ei, pentru a lega câmpul de etichetă (accesibilitate).
 fn field_label(ui: &mut Ui, label: &str, tooltip: Option<&str>, computed: bool) -> egui::Id {
     let p = pal(ui);
@@ -514,8 +546,11 @@ const STEP_R: f32 = 13.0;
 
 pub fn step_tab(ui: &mut Ui, size: egui::Vec2, s: &StepTab) -> egui::Response {
     let p = pal(ui);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let c = egui::pos2(rect.center().x, rect.top() + STEP_R + 6.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    // Cercul e la nivelul butoanelor de lângă el; numele coboară sub rând, tot în zona de click.
+    let c = rect.center();
+    let hit = egui::Rect::from_min_max(egui::pos2(rect.left(), c.y - STEP_R - 6.0), egui::pos2(rect.right(), c.y + STEP_R + 24.0));
+    let resp = ui.interact(hit, ui.scope_id().with(("step", s.n)), egui::Sense::click());
     let line = Stroke::new(1.0, p.border_strong);
     let gap = STEP_R + 5.0;
     if s.n > 1 {

@@ -16,6 +16,7 @@ mod steps;
 mod terrain_sync;
 mod theme;
 mod tiles;
+mod tint;
 mod view3d;
 mod widgets;
 

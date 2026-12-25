@@ -198,9 +198,19 @@ enum Drag {
     },
 }
 
+/// Comenzi din bara laterală pe care le execută aplicația.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    ImportLines,
+    Reorient,
+}
+
 pub struct CanvasUi {
+    pub request: Option<Request>,
     /// Id-urile tronsoanelor de calcul cu probleme, desenate cu roșu.
     pub problems: std::collections::HashSet<String>,
+    /// Culorile tronsoanelor după criteriul ales, cu legenda lor.
+    pub tints: crate::tint::Tints,
     zoom: f32,
     pan: Vec2,
     pub tool: Tool,
@@ -256,7 +266,9 @@ pub struct CanvasUi {
 impl Default for CanvasUi {
     fn default() -> Self {
         Self {
+            request: None,
             problems: Default::default(),
+            tints: Default::default(),
             zoom: 1.0,
             pan: Vec2::new(60.0, 220.0),
             tool: Tool::Select,
@@ -429,6 +441,11 @@ impl CanvasUi {
             Ok(()) => Ok(png),
             Err(e) => Err(e.to_string()),
         });
+    }
+
+    /// Se face captura PNG (mereu în tema luminoasă).
+    pub fn is_capturing(&self) -> bool {
+        self.capturing
     }
 
     /// Cere captura PNG a planului 2D: desenul trece întâi două cadre în modul „captură” (fără
@@ -749,7 +766,11 @@ impl CanvasUi {
         }
         if crate::map_ui::anchor(p).is_some() {
             let ctx = ui.ctx().clone();
-            self.tiles.get_or_insert_with(|| crate::tiles::TileCache::new(&ctx)).poll(&ctx);
+            if self.tiles.as_ref().is_some_and(|c| c.source() != &self.map.source) {
+                self.tiles = None;
+            }
+            let source = &self.map.source;
+            self.tiles.get_or_insert_with(|| crate::tiles::TileCache::new(&ctx, source.clone())).poll(&ctx);
         }
         self.breadcrumb(ui, t, p);
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click_and_drag());
@@ -929,6 +950,8 @@ impl CanvasUi {
         ui.add_space(10.0);
         w::fold(ui, "fold_scale", t.t("native.scaleGrid"), true, |ui| self.scale_section(ui, t, p));
         ui.add_space(4.0);
+        w::fold(ui, "fold_import", t.t("import.title"), false, |ui| self.import_section(ui, t));
+        ui.add_space(4.0);
         // Harta: deschisă de la început doar dacă proiectul are deja una.
         if !self.map.open {
             self.map.open_for(p);
@@ -936,7 +959,32 @@ impl CanvasUi {
         w::fold(ui, "fold_map", t.t("native.mapButton"), crate::map_ui::anchor(p).is_some(), |ui| self.map.panel(ui, t, p));
     }
 
+    fn import_section(&mut self, ui: &mut Ui, t: &I18n) {
+        for (key, tip, request) in [("import.pick", "import.pickTip", Request::ImportLines), ("import.reorient", "import.reorientTip", Request::Reorient)] {
+            if w::tool_button_w(ui, t.t(key), false).on_hover_text(t.t(tip)).clicked() {
+                self.request = Some(request);
+            }
+        }
+    }
+
+    /// Înainte ca altcineva să schimbe desenul (import): starea lui intră în „Anulează”.
+    pub fn before_external_change(&mut self, p: &ProjectData) {
+        self.checkpoint(p);
+        self.set_selection(Vec::new());
+        self.active_sub = None;
+        self.fitted = false;
+    }
+
     fn scale_section(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
+        let options: Vec<(String, String)> = crate::tint::ColorBy::ALL.iter().map(|(_, k)| (k.to_string(), t.t(&format!("tint.{k}")).to_string())).collect();
+        let now = crate::tint::ColorBy::of(p);
+        let mut key = crate::tint::ColorBy::ALL.iter().find(|x| x.0 == now).map_or("none", |x| x.1).to_string();
+        if w::combo(ui, t.t("tint.title"), &mut key, &options) {
+            if let Some((mode, _)) = crate::tint::ColorBy::ALL.iter().find(|x| x.1 == key) {
+                mode.store(p);
+            }
+        }
+        ui.add_space(4.0);
         let sr = scale_ratio(p);
         let opts: Vec<(String, String)> = SCALE_PRESETS.iter().map(|r| (format!("{r}"), format!("1:{r}"))).collect();
         let mut cur = format!("{sr}");
@@ -1371,13 +1419,21 @@ impl CanvasUi {
         };
         let sp = |wp: Pos2| self.to_screen(origin, wp);
 
+        let index = schema::SectionIndex::new(&p.network_sections);
         for el in &level {
             let sel = self.is_selected(&el.id);
-            let section = schema::section_for(el, &p.network_sections);
+            let section = index.get(el);
             let q = section.map(|s| s.q_c);
             // Tronsoanele cu probleme se colorează în roșu.
             let warn = el.kind == SchemaKind::Tronson && section.is_some_and(|s| self.problems.contains(&s.id));
-            draw_element(&painter, cl, el, sel, q, warn, sp, sc, vs, z, mpp);
+            let tint = section.filter(|_| el.kind == SchemaKind::Tronson).and_then(|s| self.tints.colors.get(&s.id));
+            if let Some(c) = tint {
+                let mut el = el.clone();
+                el.color = Some(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()));
+                draw_element(&painter, cl, &el, sel, q, false, sp, sc, vs, z, mpp);
+            } else {
+                draw_element(&painter, cl, el, sel, q, warn, sp, sc, vs, z, mpp);
+            }
         }
 
         // Mânerul de redimensionare al elementului selectat
@@ -1465,6 +1521,8 @@ impl CanvasUi {
             paint_tool_icon(&painter, h, *tool, cl.selected);
         }
 
+        self.paint_legend(&painter, rect, cl);
+
         // Cursorul de tastatură (doar cu focus pe desen și un instrument de desen ales)
         if resp.has_focus() && !self.capturing && self.tool != Tool::Select {
             if let Some(k) = self.kb_cursor {
@@ -1490,6 +1548,22 @@ impl CanvasUi {
             painter.text(rect.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, txt, FontId::monospace(11.0), rgb(0x7A8087));
         }
         painter.text(rect.right_bottom() + Vec2::new(-10.0, -8.0), Align2::RIGHT_BOTTOM, format!("1:{}", scale_ratio(p)), FontId::monospace(11.0), rgb(0x7A8087));
+    }
+
+    fn paint_legend(&self, painter: &egui::Painter, rect: Rect, cl: Colors) {
+        if self.tints.legend.is_empty() {
+            return;
+        }
+        let rows: Vec<_> = self.tints.legend.iter().map(|(c, text)| (*c, painter.layout_no_wrap(text.clone(), FontId::proportional(12.0), cl.tronson))).collect();
+        let w = rows.iter().map(|(_, g)| g.size().x).fold(0.0, f32::max) + 48.0;
+        let size = Vec2::new(w, rows.len() as f32 * 18.0 + 12.0);
+        let area = Rect::from_min_size(rect.left_bottom() + Vec2::new(10.0, -size.y - 28.0), size);
+        painter.rect(area, CornerRadius::same(6), cl.bg, Stroke::new(1.0, cl.grid), egui::StrokeKind::Inside);
+        for (i, (c, text)) in rows.into_iter().enumerate() {
+            let y = area.top() + 15.0 + i as f32 * 18.0;
+            painter.line_segment([Pos2::new(area.left() + 10.0, y), Pos2::new(area.left() + 32.0, y)], Stroke::new(4.0, c));
+            painter.galley(Pos2::new(area.left() + 40.0, y - text.size().y / 2.0), text, cl.tronson);
+        }
     }
 
     fn properties(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {

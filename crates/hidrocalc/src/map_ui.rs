@@ -2,7 +2,7 @@
 //! (ancorare cu căutare Nominatim, opacitate, rotire, cote teren, import topo).
 
 use crate::i18n::I18n;
-use crate::tiles::{TileCache, USER_AGENT};
+use crate::tiles::{MapSource, TileCache, USER_AGENT};
 use crate::widgets::{self as w, pal};
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, RichText, Stroke, Ui, Vec2};
 use hidro_core::geo::{compute_tile_zoom, lat_to_osm_py, latlng_to_world, lng_to_osm_px, MapAnchor, TILE_SIZE};
@@ -109,7 +109,7 @@ impl View {
 }
 
 pub fn draw_tiles(painter: &egui::Painter, rect: Rect, view: View, a: &MapAnchor, rot_deg: f64, alpha: f64, cache: &mut TileCache) {
-    let eff_z = (a.tile_zoom + (view.zoom as f64).log2()).floor().clamp(0.0, 19.0);
+    let eff_z = (a.tile_zoom + (view.zoom as f64).log2()).floor().clamp(cache.zoom_range().0, cache.zoom_range().1);
     let ax = lng_to_osm_px(a.lng, eff_z);
     let ay = lat_to_osm_py(a.lat, eff_z);
     let osm_per_world = 2f64.powf(eff_z - a.tile_zoom);
@@ -174,9 +174,12 @@ pub fn draw_tiles(painter: &egui::Painter, rect: Rect, view: View, a: &MapAnchor
             }
         }
     }
-    let attrib = "© OpenStreetMap contributors";
+    let attrib = cache.attribution().to_string();
+    if attrib.is_empty() {
+        return;
+    }
     let pos = rect.right_top() + Vec2::new(-8.0, 8.0);
-    let galley = painter.layout_no_wrap(attrib.into(), FontId::proportional(10.0), Color32::from_gray(50));
+    let galley = painter.layout_no_wrap(attrib, FontId::proportional(10.0), Color32::from_gray(50));
     let bg = Rect::from_min_size(pos - Vec2::new(galley.size().x, 0.0), galley.size()).expand(3.0);
     painter.rect_filled(bg, 3.0, Color32::from_white_alpha(210));
     painter.galley(bg.min + Vec2::splat(3.0), galley, Color32::from_gray(50));
@@ -254,6 +257,10 @@ type SearchHits = Vec<(String, f64, f64)>;
 #[derive(Default)]
 pub struct MapWindow {
     pub open: bool,
+    /// Sursa hărții (setare a aplicației, nu a proiectului).
+    pub source: MapSource,
+    /// Adresa în curs de editare; se aplică la „Folosește”.
+    draft: Option<(String, String)>,
     query: String,
     lat: String,
     lng: String,
@@ -395,8 +402,55 @@ impl MapWindow {
         }
     }
 
+    /// Alegerea sursei: OpenStreetMap, un serviciu de dale al utilizatorului sau un fișier MBTiles.
+    fn source_section(&mut self, ui: &mut Ui, t: &I18n) {
+        let pl = pal(ui);
+        let options: Vec<(String, String)> = ["osm", "url", "file"].iter().map(|k| (k.to_string(), t.t(&format!("mapSource.{k}")).to_string())).collect();
+        let now = if self.draft.is_some() { "url" } else { self.source.key() };
+        let mut key = now.to_string();
+        if w::combo(ui, t.t("mapSource.title"), &mut key, &options) {
+            self.draft = None;
+            match key.as_str() {
+                "osm" => self.source = MapSource::Osm,
+                "url" => self.draft = Some(Default::default()),
+                _ => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("MBTiles", &["mbtiles"]).pick_file() {
+                        match crate::tiles::check_mbtiles(&path) {
+                            Ok(()) => self.source = MapSource::File { path },
+                            Err(e) => self.error = Some(format!("{}: {e}", t.t("mapSource.badFile"))),
+                        }
+                    }
+                }
+            }
+        }
+        if let MapSource::Url { url, attribution } = &self.source {
+            if self.draft.is_none() {
+                self.draft = Some((url.clone(), attribution.clone()));
+            }
+        }
+        if let Some((url, attribution)) = &mut self.draft {
+            w::text_field(ui, t.t("mapSource.address"), url, "https://…/{z}/{x}/{y}.jpg");
+            w::text_field(ui, t.t("mapSource.attribution"), attribution, "© …");
+            let next = MapSource::Url { url: url.trim().to_string(), attribution: attribution.trim().to_string() };
+            if !url.trim().is_empty() && !next.is_valid() {
+                ui.add(egui::Label::new(RichText::new(t.t("mapSource.badAddress")).size(12.0).color(pl.danger)).wrap());
+            }
+            ui.add_enabled_ui(next.is_valid() && next != self.source, |ui| {
+                if w::secondary_button(ui, t.t("mapSource.use")).clicked() {
+                    self.source = next;
+                }
+            });
+        }
+        if let MapSource::File { path } = &self.source {
+            ui.add(egui::Label::new(RichText::new(path.file_name().unwrap_or_default().to_string_lossy()).size(12.0).color(pl.ink2)).truncate());
+        }
+        ui.add(egui::Label::new(RichText::new(t.t(&format!("mapSource.{}Hint", if self.draft.is_some() { "url" } else { self.source.key() }))).size(12.0).color(pl.muted)).wrap());
+        ui.add_space(8.0);
+    }
+
     fn display_section(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, live: View) {
         let pl = pal(ui);
+        self.source_section(ui, t);
         ui.label(RichText::new(t.t("native.mapLock")).size(12.5).color(pl.ink2));
         ui.add_space(2.0);
         ui.columns(3, |c| {

@@ -8,7 +8,7 @@ use hidro_core::model::ProjectData;
 use hidro_core::pipeline::ProjectResults;
 
 /// Avertismentele, cele grave primele: (text, grav).
-fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
+pub fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     if !c.oversized.is_empty() {
         out.push((t.tf("check.oversized", &[("names", &c.oversized.join(", "))]), true));
@@ -33,9 +33,8 @@ fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
         FlowBalance::TooLow => {
             let mut msg = t.tf("check.flowLow", &flows);
             // Cât ar trebui adăugat la debitul distribuit, dacă doar consumul lipsește.
-            if !short_of_hydrants && c.total_length > 0.0 {
-                let extra = fmt((c.q_needed - c.q_in) / c.total_length, 5);
-                msg = format!("{msg} {}", t.tf("check.flowLowHint", &[("extra", &extra)]));
+            if let Some(extra) = missing_linear_flow(c) {
+                msg = format!("{msg} {}", t.tf("check.flowLowHint", &[("extra", &fmt(extra, 5))]));
             }
             out.push((msg, false));
         }
@@ -50,10 +49,18 @@ fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
     out
 }
 
-/// Nu desenează nimic dacă rețeaua nu are tronsoane.
-pub fn card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) {
+/// Cât lipsește din debitul distribuit al fiecărui tronson [l/s·m] ca rețeaua să primească
+/// Q_dim; `None` dacă debitul e destul sau dacă lipsesc hidranți.
+fn missing_linear_flow(c: &NetworkCheck) -> Option<f64> {
+    (c.balance() == FlowBalance::TooLow && c.hydrants >= c.fires && c.total_length > 0.0).then(|| (c.q_needed - c.q_in) / c.total_length)
+}
+
+/// Nu desenează nimic dacă rețeaua nu are tronsoane. Întoarce debitul distribuit de adăugat,
+/// dacă utilizatorul a cerut completarea lui.
+pub fn card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) -> Option<f64> {
+    let mut fill = None;
     if p.network_sections.is_empty() {
-        return;
+        return fill;
     }
     let pl = pal(ui);
     let c = check_network(p, r);
@@ -63,6 +70,12 @@ pub fn card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) {
         ui.add_space(6.0);
         for (text, danger) in messages(t, &c) {
             w::alert(ui, &text, danger);
+            ui.add_space(6.0);
+        }
+        if let Some(extra) = missing_linear_flow(&c) {
+            if w::secondary_button(ui, t.t("check.fillFlow")).on_hover_text(t.t("check.fillFlowTip")).clicked() {
+                fill = Some(extra);
+            }
             ui.add_space(6.0);
         }
         if c.all_ok() {
@@ -76,6 +89,7 @@ pub fn card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) {
         }
         table(ui, t, &c);
     });
+    fill
 }
 
 /// Rezumatul verificării, lângă desen; întoarce `true` la click (cererea de detalii).
@@ -155,6 +169,25 @@ mod tests {
     use crate::i18n::Lang;
     use hidro_core::calculations::network::NetworkSection;
     use hidro_core::pipeline::{compute, compute_network};
+
+    #[test]
+    fn filled_flow_balances_the_network() {
+        let mut p = ProjectData::default();
+        p.consumers.inhabitants = 1500.0;
+        for (id, parent) in [("a", None), ("b", Some("a"))] {
+            let mut s = NetworkSection::new(id.into(), id.into());
+            (s.length, s.has_hydrant, s.q_linear) = (400.0, true, 0.001);
+            s.parent_section_id = parent.map(str::to_string);
+            p.network_sections.push(s);
+        }
+        compute_network(&mut p).unwrap();
+        let r = compute(&p);
+        let extra = missing_linear_flow(&check_network(&p, &r)).expect("debitul e prea mic");
+        p.network_sections.iter_mut().for_each(|s| s.q_linear += extra);
+        compute_network(&mut p).unwrap();
+        let c = check_network(&p, &r);
+        assert!((c.q_in - c.q_needed).abs() < 1e-9 && missing_linear_flow(&c).is_none());
+    }
 
     #[test]
     fn oversized_and_low_flow_are_reported_in_both_languages() {

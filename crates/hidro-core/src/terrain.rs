@@ -43,10 +43,11 @@ fn eligible(s: &NetworkSection, end: End) -> bool {
 
 /// Capetele de tronson care pot primi cotă, cu poziția lor pe plan.
 pub fn collect_targets(schema: &[SchemaElement], sections: &[NetworkSection]) -> Vec<Target> {
+    let index = crate::schema::SectionIndex::new(sections);
     let mut used = std::collections::HashSet::new();
     let mut out = Vec::new();
     for tr in schema.iter().filter(|e| e.kind == SchemaKind::Tronson) {
-        let Some(sec) = crate::schema::section_for(tr, sections) else { continue };
+        let Some(sec) = index.get(tr) else { continue };
         if !used.insert(sec.id.clone()) {
             continue;
         }

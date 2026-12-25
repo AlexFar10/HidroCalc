@@ -4,7 +4,13 @@
 pub mod document;
 pub mod docx;
 pub mod dxf;
+pub mod epanet;
+pub mod pdf;
+pub mod plan;
+pub mod profile;
 pub mod quantities;
+pub mod report;
+pub mod xlsx;
 
 /// Șablonul Memoriului tehnic (Word), încorporat în aplicație. Se reconstruiește cu
 /// `python3 tools/build_memoriu_template.py`.

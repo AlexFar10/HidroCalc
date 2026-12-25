@@ -126,52 +126,75 @@ fn entities(out: &mut Dxf, els: &[SchemaElement], m: f64) {
     }
 }
 
+/// Un desen DXF liber (în metri), cu straturile lui.
+pub struct Drawing(Dxf);
+
+impl Drawing {
+    pub fn new(layers: &[(&str, i32)]) -> Self {
+        let mut d = Dxf(String::new());
+        d.g(0, "SECTION");
+        d.g(2, "HEADER");
+        d.g(9, "$ACADVER");
+        d.g(1, "AC1009");
+        d.g(9, "$INSUNITS");
+        d.g(70, 6);
+        d.g(9, "$MEASUREMENT");
+        d.g(70, 1);
+        d.g(0, "ENDSEC");
+        d.g(0, "SECTION");
+        d.g(2, "TABLES");
+        d.g(0, "TABLE");
+        d.g(2, "LTYPE");
+        d.g(70, 1);
+        d.g(0, "LTYPE");
+        d.g(2, "CONTINUOUS");
+        d.g(70, 0);
+        d.g(3, "Solid line");
+        d.g(72, 65);
+        d.g(73, 0);
+        d.g(40, "0.0");
+        d.g(0, "ENDTAB");
+        d.g(0, "TABLE");
+        d.g(2, "LAYER");
+        d.g(70, layers.len());
+        for (name, color) in layers {
+            d.g(0, "LAYER");
+            d.g(2, name);
+            d.g(70, 0);
+            d.g(62, color);
+            d.g(6, "CONTINUOUS");
+        }
+        d.g(0, "ENDTAB");
+        d.g(0, "ENDSEC");
+        d.g(0, "SECTION");
+        d.g(2, "ENTITIES");
+        Self(d)
+    }
+
+    pub fn line(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, layer: &str) {
+        self.0.line(x1, y1, x2, y2, layer);
+    }
+
+    /// Text centrat pe orizontală.
+    pub fn text(&mut self, x: f64, y: f64, text: &str, h: f64, layer: &str) {
+        self.0.text(x, y, text, h, layer);
+    }
+
+    pub fn finish(mut self) -> String {
+        self.0.g(0, "ENDSEC");
+        self.0.g(0, "EOF");
+        self.0 .0
+    }
+}
+
 /// Conținutul fișierului DXF. `None` dacă schema e goală.
 pub fn export(schema: &[SchemaElement], scale_ratio: f64) -> Option<String> {
     if schema.is_empty() {
         return None;
     }
-    let mut d = Dxf(String::new());
-    d.g(0, "SECTION");
-    d.g(2, "HEADER");
-    d.g(9, "$ACADVER");
-    d.g(1, "AC1009");
-    d.g(9, "$INSUNITS");
-    d.g(70, 6);
-    d.g(9, "$MEASUREMENT");
-    d.g(70, 1);
-    d.g(0, "ENDSEC");
-    d.g(0, "SECTION");
-    d.g(2, "TABLES");
-    d.g(0, "TABLE");
-    d.g(2, "LTYPE");
-    d.g(70, 1);
-    d.g(0, "LTYPE");
-    d.g(2, "CONTINUOUS");
-    d.g(70, 0);
-    d.g(3, "Solid line");
-    d.g(72, 65);
-    d.g(73, 0);
-    d.g(40, "0.0");
-    d.g(0, "ENDTAB");
-    d.g(0, "TABLE");
-    d.g(2, "LAYER");
-    d.g(70, LAYERS.len());
-    for (name, color) in LAYERS {
-        d.g(0, "LAYER");
-        d.g(2, name);
-        d.g(70, 0);
-        d.g(62, color);
-        d.g(6, "CONTINUOUS");
-    }
-    d.g(0, "ENDTAB");
-    d.g(0, "ENDSEC");
-    d.g(0, "SECTION");
-    d.g(2, "ENTITIES");
-    entities(&mut d, schema, meters_per_px(scale_ratio));
-    d.g(0, "ENDSEC");
-    d.g(0, "EOF");
-    Some(d.0)
+    let mut d = Drawing::new(LAYERS);
+    entities(&mut d.0, schema, meters_per_px(scale_ratio));
+    Some(d.finish())
 }
 
 #[cfg(test)]

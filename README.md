@@ -65,6 +65,15 @@ P2;476012.35;208040.10;92.10
 Un punct aflat la cel mult *raza de preluare* (implicit 5 m) de un capăt de tronson îi dă cota, cu
 prioritate față de modelul terenului (DEM); cotele introduse manual nu sunt suprascrise.
 
+## Import de trasee și EPANET
+
+- **DXF** (text), **GeoJSON**, **Shapefile** (`.shp`): pasul 8 → *Import trasee*. Coordonatele WGS84 și Stereo 70 se
+  recunosc automat și se așază pe hartă; altfel traseele ajung în mijlocul desenului. Ramificațiile în T se rup automat,
+  iar tronsoanele se orientează dinspre rezervorul desenat.
+- **EPANET** (`.inp`): *Importă proiect* de pe ecranul de start. Pompele și vanele nu se importă, iar conductele care
+  închid inele se calculează ca ramuri.
+- Limite: 64 MB, 5.000 de tronsoane, 20.000 de elemente de desen.
+
 ## Rețea
 
 Harta folosește dalele `tile.openstreetmap.org` (păstrate în cache-ul aplicației) și căutarea
@@ -82,6 +91,7 @@ cargo test -p hidro-core elevation_known -- --ignored
   directorul de date al aplicației (macOS: `~/Library/Application Support/ro.hidro.HidroCalc`).
 - La prima pornire, dacă baza e goală, proiectele aplicației Tauri (`ro.hidro.calc/hidro.db`)
   sunt **copiate** aici; baza veche nu se modifică.
+- La prima pornire din zi se face o copie în `backups/` (ultimele 14). Proiectele șterse stau 30 de zile în coș.
 - Import/export `.json` compatibil în ambele sensuri cu aplicația React. Câmpurile pe care
   versiunea nativă încă nu le editează (schema rețelei, setările canvas-ului etc.) se păstrează
   neschimbate.
@@ -100,7 +110,7 @@ Toate funcțiile aplicației React/Tauri sunt migrate.
 | Cote teren automate din DEM și din puncte topo (CSV/GPX/KML, Stereo 70) | ✅ |
 | Vedere 3D: teren DEM, conducte la adâncimea de pozare, noduri, etichete | ✅ (fără modele .gltf) |
 | Pasul 9: indicatori, grafice, tabel rezultate | ✅ |
-| Exporturi (pasul 9, pe secțiuni, individual sau multiplu): JSON proiect, PNG/DXF plan 2D, PNG/DXF/GLB/STL 3D, Memoriu tehnic (.docx) | ✅ |
+| Exporturi (pasul 9, pe secțiuni, individual sau multiplu): JSON proiect, PNG/DXF plan 2D, PNG/DXF/GLB/STL 3D, Memoriu tehnic (.docx), raport și planșă (.pdf), Excel, EPANET, profil DXF | ✅ |
 
 Diferențe față de versiunea React: vederea 3D e desenată cu egui (fără modele .gltf, cu modele procedurale);
 Memoriul tehnic se generează ca .docx dintr-un șablon încorporat; captura PNG are rezoluția ecranului.

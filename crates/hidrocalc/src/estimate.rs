@@ -13,12 +13,12 @@ use serde_json::{json, Value};
 const PRICES: &str = "unitPrices";
 const VARIANTS: &str = "variants";
 
-fn prices(p: &ProjectData) -> serde_json::Map<String, Value> {
+pub fn prices(p: &ProjectData) -> serde_json::Map<String, Value> {
     p.network_canvas_settings.get(PRICES).and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
 /// Prețul unui articol, după cheia lui stabilă; proiectele vechi îl au după denumire.
-fn price_of(prices: &serde_json::Map<String, Value>, it: &quantities::QuantityItem) -> f64 {
+pub fn price_of(prices: &serde_json::Map<String, Value>, it: &quantities::QuantityItem) -> f64 {
     prices.get(&it.key).or_else(|| prices.get(&it.denumire)).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
@@ -84,6 +84,30 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
     }
 }
 
+/// Ce ține o variantă: tot ce influențează rețeaua și presiunile din ea.
+fn snapshot(p: &ProjectData) -> Value {
+    let cs = &p.network_canvas_settings;
+    json!({
+        "networkSections": p.network_sections, "networkSchema": p.network_schema, "networkConstants": p.network_constants,
+        "reservoir": p.reservoir, "scaleRatio": cs.get("scaleRatio"), "mapAnchor": cs.map_anchor,
+    })
+}
+
+/// Readuce rețeaua dintr-o variantă; `false` (și nicio schimbare) dacă datele ei sunt stricate.
+fn reopen(p: &mut ProjectData, s: &Value) -> bool {
+    fn read<T: serde::de::DeserializeOwned>(s: &Value, k: &str) -> Option<T> {
+        serde_json::from_value(s.get(k)?.clone()).ok()
+    }
+    let (Some(sections), Some(schema), Some(constants), Some(reservoir)) = (read(s, "networkSections"), read(s, "networkSchema"), read(s, "networkConstants"), read(s, "reservoir")) else {
+        return false;
+    };
+    (p.network_sections, p.network_schema, p.network_constants, p.reservoir) = (sections, schema, constants, reservoir);
+    for k in ["scaleRatio", "mapAnchor"] {
+        p.network_canvas_settings.set(k, s.get(k).cloned().unwrap_or(Value::Null));
+    }
+    true
+}
+
 /// Indicatorii unei variante: lungime, pierdere de sarcină, viteze, tronsoane în afara intervalului, cost.
 fn metrics(p: &ProjectData, r: &ProjectResults, t: &I18n) -> Value {
     let secs: &[NetworkSection] = &p.network_sections;
@@ -98,11 +122,13 @@ fn metrics(p: &ProjectData, r: &ProjectResults, t: &I18n) -> Value {
     })
 }
 
-/// Variante: se salvează un instantaneu al indicatorilor, apoi se compară în tabel.
-pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, name: &mut String) {
+/// Variante: se salvează rețeaua cu indicatorii ei; se compară în tabel și se pot redeschide.
+/// Întoarce `true` dacă s-a deschis alta.
+pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, name: &mut String) -> bool {
     let pl = pal(ui);
     let mut list: Vec<Value> = p.network_canvas_settings.get(VARIANTS).and_then(Value::as_array).cloned().unwrap_or_default();
     let mut changed = false;
+    let mut open = None;
     w::card(ui, |ui| {
         ui.label(RichText::new(t.t("variants.title")).strong());
         ui.label(RichText::new(t.t("variants.hint")).size(12.0).color(pl.muted));
@@ -113,6 +139,7 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
                 let label = if name.trim().is_empty() { format!("{} {}", t.t("variants.default"), list.len() + 1) } else { name.trim().to_string() };
                 let mut m = metrics(p, r, t);
                 m["name"] = json!(label);
+                m["snapshot"] = snapshot(p);
                 list.push(m);
                 name.clear();
                 changed = true;
@@ -125,8 +152,8 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
         let mut remove = None;
         egui::ScrollArea::horizontal().id_salt("variants_grid_scroll").auto_shrink([false, true]).show(ui, |ui| {
             egui::Grid::new("variants_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["variants.name", "variants.length", "variants.headloss", "variants.vRange", "variants.outOfRange", "variants.cost", ""] {
-                    ui.label(RichText::new(if h.is_empty() { "" } else { t.t(h) }).size(12.0).strong().color(pl.muted));
+                for h in ["variants.name", "variants.length", "variants.headloss", "variants.vRange", "variants.outOfRange", "variants.cost", "", " "] {
+                    ui.label(RichText::new(if h.trim().is_empty() { "" } else { t.t(h) }).size(12.0).strong().color(pl.muted));
                 }
                 ui.end_row();
                 let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
@@ -141,6 +168,13 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
                     let bad = num(v, "outOfRange") as usize;
                     ui.label(RichText::new(bad.to_string()).monospace().color(if bad > 0 { pl.danger } else { pl.ink }));
                     ui.label(RichText::new(fmt(num(v, "cost"), 0)).monospace());
+                    if v.get("snapshot").is_some() {
+                        if ui.small_button(t.t("variants.open")).on_hover_text(t.t("variants.openTip")).clicked() {
+                            open = Some(i);
+                        }
+                    } else {
+                        ui.label(RichText::new("-").color(pl.muted)).on_hover_text(t.t("variants.notOpenable"));
+                    }
                     if ui.small_button("✕").on_hover_text(t.t("variants.remove")).clicked() {
                         remove = Some(i);
                     }
@@ -153,40 +187,95 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
             changed = true;
         }
     });
+    let mut opened = false;
+    if let Some((snap, name)) = open.and_then(|i: usize| list.get(i)).and_then(|v| Some((v.get("snapshot")?.clone(), v.get("name")?.as_str()?.to_string()))) {
+        // Rețeaua curentă rămâne ca variantă, dacă nu e deja salvată.
+        let current = snapshot(p);
+        if !list.iter().any(|v| v.get("snapshot") == Some(&current)) {
+            let mut m = metrics(p, r, t);
+            m["name"] = json!(t.tf("variants.before", &[("name", &name)]));
+            m["snapshot"] = current;
+            list.push(m);
+            changed = true;
+        }
+        opened = reopen(p, &snap);
+    }
     if changed {
         p.network_canvas_settings.set(VARIANTS, Value::Array(list));
     }
+    opened
 }
 
-/// Profilul longitudinal al traseului critic: terenul și axul conductei, de la rezervor la
-/// nodul cel mai dezavantajat (ramurile paralele nu se pot înșira pe aceeași axă).
-pub fn profile_card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults) {
+/// Traseul profilului: până la tronsonul ales sau, implicit, cel critic.
+pub fn profile_path(p: &ProjectData, r: &ProjectResults, end: Option<&str>) -> Option<Vec<usize>> {
+    match end.and_then(|id| p.network_sections.iter().position(|s| s.id == id)) {
+        Some(i) => Some(hidro_core::check::path_to(&p.network_sections, i)),
+        None => hidro_core::check::check_network(p, r).critical.map(|c| c.sections),
+    }
+}
+
+/// Profilul longitudinal, de la rezervor până la un capăt ales (ramurile paralele nu se pot
+/// înșira pe aceeași axă). Întoarce `true` dacă s-a cerut exportul DXF.
+pub fn profile_card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, end: &mut Option<String>) -> bool {
     let pl = pal(ui);
     let depth = hidro_core::export::pipe_depth(p);
-    let Some(path) = hidro_core::check::check_network(p, r).critical else { return };
+    let Some(path) = profile_path(p, r, end.as_deref()) else { return false };
+    let names: Vec<&str> = path.iter().map(|&i| p.network_sections[i].name.as_str()).collect();
+    let mut export = false;
     let mut ground: Vec<(f64, f64)> = Vec::new();
     let mut x = 0.0;
-    for s in path.sections.iter().map(|&i| &p.network_sections[i]) {
+    for s in path.iter().map(|&i| &p.network_sections[i]) {
         if let (Some(a), Some(b)) = (s.cota_up, s.cota_down) {
             ground.push((x, a));
             ground.push((x + s.length, b));
         }
         x += s.length;
     }
-    if ground.len() < 2 {
-        return;
-    }
     w::card(ui, |ui| {
         ui.label(RichText::new(t.t("profile.title")).strong());
-        ui.label(RichText::new(t.tf("profile.hint", &[("path", &path.names.join(" → ")), ("d", &fmt(depth, 2))])).size(12.0).color(pl.muted));
-        crate::charts::profile(ui, &ground, depth, t.t("profile.ground"), t.t("profile.pipe"), 230.0);
+        ui.label(RichText::new(t.tf("profile.hint", &[("path", &names.join(" → ")), ("d", &fmt(depth, 2))])).size(12.0).color(pl.muted));
+        ui.horizontal_wrapped(|ui| {
+            let mut options = vec![(String::new(), t.t("profile.critical").to_string())];
+            options.extend(p.network_sections.iter().map(|s| (s.id.clone(), t.tf("profile.upTo", &[("name", &s.name)]))));
+            let mut cur = end.clone().unwrap_or_default();
+            if w::combo_input(ui, egui::Id::unique("profile_end"), &mut cur, &options, 240.0) {
+                *end = (!cur.is_empty()).then_some(cur);
+            }
+            ui.add_enabled_ui(ground.len() == path.len() * 2, |ui| {
+                export = w::secondary_button(ui, t.t("profile.export")).on_disabled_hover_text(t.t("profile.noElevations")).clicked();
+            });
+        });
+        ui.add_space(4.0);
+        if ground.len() < 2 {
+            ui.label(RichText::new(t.t("profile.noElevations")).color(pl.muted));
+        } else {
+            crate::charts::profile(ui, &ground, depth, t.t("profile.ground"), t.t("profile.pipe"), 230.0);
+        }
     });
+    export
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::i18n::Lang;
+
+    #[test]
+    fn variants_bring_the_network_back() {
+        let mut p = ProjectData::default();
+        let mut s = NetworkSection::new("a".into(), "Tr1".into());
+        (s.length, s.q_extern) = (100.0, 2.0);
+        p.network_sections = vec![s];
+        p.reservoir.hb = 14.0;
+        let first = p.clone();
+        let saved = snapshot(&p);
+        p.network_sections.clear();
+        p.reservoir.hb = 20.0;
+        p.network_canvas_settings.set("scaleRatio", json!(500));
+        assert!(!reopen(&mut p, &json!({"networkSections": "stricat"})) && p.reservoir.hb == 20.0);
+        assert!(reopen(&mut p, &saved));
+        assert_eq!(p, first);
+    }
 
     #[test]
     fn prices_survive_language_and_volume_changes() {

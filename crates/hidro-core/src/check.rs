@@ -95,6 +95,20 @@ impl NetworkCheck {
     }
 }
 
+/// Tronsoanele de la rezervor până la `end`, din amonte în aval.
+pub fn path_to(secs: &[NetworkSection], end: usize) -> Vec<usize> {
+    let index: HashMap<&str, usize> = secs.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+    let mut path = Vec::new();
+    let mut cur = (end < secs.len()).then_some(end);
+    // Un traseu nu poate avea mai multe tronsoane decât rețeaua (altfel e un ciclu).
+    while let Some(i) = cur.filter(|_| path.len() < secs.len()) {
+        path.push(i);
+        cur = secs[i].parent_section_id.as_deref().and_then(|p| index.get(p).copied());
+    }
+    path.reverse();
+    path
+}
+
 fn critical_path(secs: &[NetworkSection], nodes: &[NodeCheck]) -> Option<CriticalPath> {
     let margin = |i: usize| nodes[i].values.pressure_down.map(|p| p - nodes[i].required);
     let by_margin = (0..nodes.len()).filter_map(|i| Some((i, margin(i)?))).min_by(|a, b| a.1.total_cmp(&b.1));
@@ -102,15 +116,7 @@ fn critical_path(secs: &[NetworkSection], nodes: &[NodeCheck]) -> Option<Critica
     let (end, _) = by_margin.or_else(by_loss)?;
     let head_loss = nodes[end].values.head_loss?;
 
-    let index: HashMap<&str, usize> = secs.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
-    let mut sections = Vec::new();
-    let mut cur = Some(end);
-    // Nodurile cu pierdere cunoscută sunt legate de rezervor, deci traseul nu poate avea cicluri.
-    while let Some(i) = cur {
-        sections.push(i);
-        cur = secs[i].parent_section_id.as_deref().and_then(|p| index.get(p).copied());
-    }
-    sections.reverse();
+    let sections = path_to(secs, end);
     Some(CriticalPath { names: sections.iter().map(|&i| secs[i].name.clone()).collect(), sections, head_loss })
 }
 

@@ -528,7 +528,19 @@ impl ProjectData {
         if !Self::looks_valid(&project) {
             return Err(ExportImportError::Invalid);
         }
+        if Self::too_large(&project) {
+            return Err(ExportImportError::TooLarge);
+        }
         serde_json::from_value(project).map_err(|_| ExportImportError::Invalid)
+    }
+
+    /// Proiectul depășește ce poate afișa aplicația fluent (tronsoane sau elemente de desen).
+    fn too_large(v: &Value) -> bool {
+        fn elements(v: &Value) -> usize {
+            v.as_array().map_or(0, |a| a.iter().map(|e| 1 + e.get("children").map_or(0, elements)).sum())
+        }
+        let len = |k: &str| v.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+        len("networkSections") > MAX_SECTIONS || v.get("networkSchema").map_or(0, elements) > MAX_ELEMENTS
     }
 
     /// Validare a unui fișier importat (echivalentul `isValidProjectData` din aplicația React).
@@ -547,6 +559,12 @@ impl ProjectData {
     }
 }
 
+/// Limitele unui proiect importat.
+pub const MAX_SECTIONS: usize = 5_000;
+pub const MAX_ELEMENTS: usize = 20_000;
+/// Mărimea maximă a unui fișier importat [octeți].
+pub const MAX_IMPORT_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Versiunea formatului de export JSON (se mărește când structura documentului se schimbă).
 pub const EXPORT_FORMAT: u32 = 1;
 
@@ -554,6 +572,8 @@ pub const EXPORT_FORMAT: u32 = 1;
 pub enum ExportImportError {
     /// Fișierul nu este un proiect HidroCalc valid.
     Invalid,
+    /// Mai multe tronsoane sau elemente decât limitele aplicației.
+    TooLarge,
     /// Fișier făcut de o versiune mai nouă a aplicației (numărul formatului).
     NewerFormat(u64),
 }
@@ -638,6 +658,14 @@ mod export_tests {
         let p = sample();
         let flat = serde_json::to_value(&p).unwrap();
         assert_eq!(ProjectData::from_export_value(flat).unwrap(), p);
+    }
+
+    #[test]
+    fn oversized_projects_are_rejected() {
+        let mut v = serde_json::to_value(sample()).unwrap();
+        let child = serde_json::json!({"id": "x", "type": "tronson"});
+        v["networkSchema"] = serde_json::json!([{"id": "s", "type": "subsistem", "children": vec![child; MAX_ELEMENTS]}]);
+        assert_eq!(ProjectData::from_export_value(v), Err(ExportImportError::TooLarge));
     }
 
     #[test]
