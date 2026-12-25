@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const G: f64 = 9.81;
 
@@ -162,35 +162,23 @@ pub struct NetworkConstants {
     pub economic_velocity: f64,
 }
 
+/// Un tronson ajunge, din părinte în părinte, înapoi la el însuși. Fără recursivitate: lanțul
+/// poate fi oricât de lung (proiecte importate), iar stiva programului nu.
 fn detect_cycle(sections: &[NetworkSection]) -> bool {
-    let section_ids: HashSet<&str> = sections.iter().map(|s| s.id.as_str()).collect();
-    let section_map: HashMap<&str, &NetworkSection> = sections.iter().map(|s| (s.id.as_str(), s)).collect();
-    let mut visited: HashSet<String> = HashSet::new();
-    let mut in_stack: HashSet<String> = HashSet::new();
-
-    fn dfs(id: &str, section_ids: &HashSet<&str>, section_map: &HashMap<&str, &NetworkSection>, visited: &mut HashSet<String>, in_stack: &mut HashSet<String>) -> bool {
-        if in_stack.contains(id) {
-            return true;
-        }
-        if visited.contains(id) {
-            return false;
-        }
-        visited.insert(id.to_string());
-        in_stack.insert(id.to_string());
-        if let Some(section) = section_map.get(id) {
-            if let Some(parent) = &section.parent_section_id {
-                if section_ids.contains(parent.as_str()) && dfs(parent, section_ids, section_map, visited, in_stack) {
-                    return true;
-                }
+    let index: HashMap<&str, usize> = sections.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
+    // 0 = nevizitat; altfel numărul parcurgerii în care a fost atins.
+    let mut seen = vec![0usize; sections.len()];
+    for start in 0..sections.len() {
+        let mut cur = Some(start);
+        while let Some(i) = cur {
+            if seen[i] == start + 1 {
+                return true;
             }
-        }
-        in_stack.remove(id);
-        false
-    }
-
-    for s in sections {
-        if !visited.contains(&s.id) && dfs(&s.id, &section_ids, &section_map, &mut visited, &mut in_stack) {
-            return true;
+            if seen[i] != 0 {
+                break; // drum deja verificat
+            }
+            seen[i] = start + 1;
+            cur = sections[i].parent_section_id.as_deref().and_then(|p| index.get(p).copied());
         }
     }
     false
@@ -479,6 +467,22 @@ mod tests {
         let mut tree = vec![section("A", None, 100.0, 0.0, 0.0, false), section("B", Some("A"), 100.0, 0.0, 0.0, true), c];
         calculate_route_flows(&mut tree, 5.0, 1);
         assert_eq!(tree.iter().map(|s| s.q_i).collect::<Vec<_>>(), [10.0, 5.0, 10.0]);
+    }
+
+    #[test]
+    fn cycles_are_found_and_very_long_chains_do_not_overflow_the_stack() {
+        let chain = |n: usize| -> Vec<NetworkSection> { (0..n).map(|i| section(&i.to_string(), (i > 0).then(|| (i - 1).to_string()).as_deref(), 1.0, 0.0, 0.0, false)).collect() };
+        // Copiii înaintea părinților: cel mai lung drum pornește de la primul tronson.
+        let mut long = chain(200_000);
+        long.reverse();
+        assert!(calculate_sections_in_place(&mut long, &constants(), 5.0, 1).is_ok());
+        long.last_mut().unwrap().parent_section_id = Some("199999".into());
+        assert!(detect_cycle(&long));
+        let mut own = chain(1);
+        own[0].parent_section_id = Some("0".into());
+        assert!(detect_cycle(&own));
+        // Două ramuri care se unesc în același părinte nu sunt un ciclu.
+        assert!(!detect_cycle(&[section("A", None, 1.0, 0.0, 0.0, false), section("B", Some("A"), 1.0, 0.0, 0.0, false), section("C", Some("A"), 1.0, 0.0, 0.0, false)]));
     }
 
     #[test]
