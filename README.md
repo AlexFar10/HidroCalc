@@ -1,7 +1,7 @@
 # HidroCalc (nativ: Rust + egui)
 
 Aplicație desktop pentru dimensionarea rețelelor ramificate de alimentare cu apă
-(NP 133, PM 8/2-2013). Este versiunea nativă a aplicației Tauri + React din
+(NP 133, P 118/2-2013). Este versiunea nativă a aplicației Tauri + React din
 repo-ul `Hidro`: totul e scris în Rust, interfața în [egui](https://github.com/emilk/egui).
 
 ## Structură

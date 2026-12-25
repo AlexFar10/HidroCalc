@@ -2,7 +2,7 @@
 //!
 //! Ordinea: necesar (Q_n) → cerință (Q_s) → hidranți (V_RI, Q_RI) → rezervor → debite de dimensionare.
 
-use crate::calculations::{design_flows, hydrants, network, pressure, reservoir, water_demand, water_need};
+use crate::calculations::{design_flows, hydrants, network, reservoir, water_demand, water_need};
 use crate::model::ProjectData;
 
 #[derive(Debug, Clone)]
@@ -104,6 +104,11 @@ pub enum NetworkError {
     Cycle,
 }
 
+/// Numărul de incendii exterioare simultane, întreg (o fracțiune se rotunjește în sus).
+pub fn simultaneous_fires(p: &ProjectData) -> usize {
+    p.hydrants.simultaneous_fires.max(0.0).ceil() as usize
+}
+
 /// Calculul hidraulic al tuturor tronsoanelor (debite, diametre, pierderi).
 /// Rezultatele se scriu direct în tronsoanele proiectului; calculul e idempotent (a doua
 /// rulare nu mai schimbă nimic). La eroare tronsoanele rămân neschimbate.
@@ -112,21 +117,10 @@ pub fn compute_network(p: &mut ProjectData) -> Result<(), NetworkError> {
     if !bad.is_empty() {
         return Err(NetworkError::InvalidConstants(bad));
     }
+    let fires = simultaneous_fires(p);
     let c = &p.network_constants;
     let constants = network::NetworkConstants { roughness: c.roughness, viscosity: c.viscosity, economic_velocity: c.economic_velocity };
-    network::calculate_sections_in_place(&mut p.network_sections, &constants, p.hydrants.debit_hydrant).map_err(|_| NetworkError::Cycle)
-}
-
-/// Presiunile nodale la capetele aval, pornind de la cota radierului rezervorului.
-pub fn nodal_pressures(p: &ProjectData, cota_radier: f64) -> Vec<pressure::NodePressure> {
-    pressure::calculate_nodal_pressures(
-        p.network_sections
-            .iter()
-            .map(|s| pressure::SectionInput { id: s.id.clone(), name: s.name.clone(), parent_section_id: s.parent_section_id.clone(), cota_down: s.cota_down, h_tot: s.h_tot })
-            .collect(),
-        cota_radier,
-        p.reservoir.hb,
-    )
+    network::calculate_sections_in_place(&mut p.network_sections, &constants, p.hydrants.debit_hydrant, fires).map_err(|_| NetworkError::Cycle)
 }
 
 #[cfg(test)]

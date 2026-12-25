@@ -112,6 +112,31 @@ fn render_main_screens() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Cardul „Verificarea rețelei” la pașii 8 și 9, apoi cu un tronson fără diametru disponibil.
+#[test]
+fn network_check_snapshot() {
+    use egui_kittest::kittest::Queryable;
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let dir = std::env::temp_dir().join(format!("hidrocalc-check-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = dir.join("c.db");
+    let mut h =
+        egui_kittest::Harness::builder().with_size(egui::vec2(1360.0, 1900.0)).with_theme(egui::Theme::Light).wgpu().build_eframe(|cc| HidroApp::with_db(cc, Settings::default(), Db::open(&db_path)));
+    sample(h.state_mut());
+    for (name, q) in [("check", 1.2), ("check-oversized", 150.0)] {
+        h.state_mut().project.as_mut().unwrap().network_sections[1].q_extern = q;
+        for step in [8, 9] {
+            h.state_mut().project.as_mut().unwrap().current_step = step;
+            h.run_steps(3);
+            assert!(h.query_by_label("Verificarea rețelei").is_some(), "cardul lipsește la pasul {step}");
+            assert_eq!(h.query_by_label_contains("Debit prea mare pentru").is_some(), q > 100.0);
+            h.render().unwrap().save(out.join(format!("step{step}-{name}.png"))).unwrap();
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Exportul JSON păstrează tot proiectul: schema desenată, setările canvasului, tronsoanele.
 #[test]
 fn json_export_roundtrip_keeps_schema() {

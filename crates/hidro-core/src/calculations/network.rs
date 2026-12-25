@@ -122,7 +122,22 @@ impl NetworkSection {
     pub fn new(id: String, name: String) -> Self {
         Self { id, name, ..Self::default() }
     }
+
+    /// Catalogul nu are un diametru destul de mare: pierderea și presiunea nu se pot calcula.
+    pub fn is_oversized(&self) -> bool {
+        self.regime == REGIME_OVERSIZED
+    }
+
+    /// Tronson de semnalat pe desen și în tabele: fără diametru sau cu viteza nepotrivită.
+    pub fn needs_attention(&self) -> bool {
+        self.is_oversized() || velocity_out_of_range(self.v_real)
+    }
 }
+
+const REGIME_OVERSIZED: &str = "oversized";
+
+/// Sub acest număr Reynolds curgerea e laminară; peste el se folosesc formulele turbulente.
+const RE_LAMINAR_MAX: f64 = 2300.0;
 
 /// Viteza minimă recomandată [m/s]; sub ea apare riscul de depuneri.
 pub const VELOCITY_MIN: f64 = 0.5;
@@ -183,7 +198,12 @@ fn detect_cycle(sections: &[NetworkSection]) -> bool {
 // tronsonului. Qc = (Qi+Qf)/2 e media folosită la predimensionare.
 // Override-urile manuale au prioritate și se propagă: un Qi forțat pe un tronson
 // intră în Qf-ul tronsonului din amonte.
-fn calculate_route_flows(sections: &mut [NetworkSection], hydrant_flow_ls: f64) {
+//
+// Hidranții nu se adună toți: pe fiecare tronson trec cel mult `fires` hidranți din aval
+// (cei cu debitul cel mai mare), câte incendii simultane s-au ales. Fiecare tronson e astfel
+// dimensionat pentru cel mai defavorabil loc al incendiului. Un Qi sau Qf forțat manual e
+// debitul total, deci hidranții din avalul lui nu se mai adaugă în amonte.
+fn calculate_route_flows(sections: &mut [NetworkSection], hydrant_flow_ls: f64, fires: usize) {
     let n = sections.len();
     let index: HashMap<&str, usize> = sections.iter().enumerate().map(|(i, s)| (s.id.as_str(), i)).collect();
     let parent: Vec<Option<usize>> = sections.iter().enumerate().map(|(i, s)| s.parent_section_id.as_deref().and_then(|p| index.get(p).copied()).filter(|p| *p != i)).collect();
@@ -200,16 +220,33 @@ fn calculate_route_flows(sections: &mut [NetworkSection], hydrant_flow_ls: f64) 
         order.push(i);
         stack.extend(&children[i]);
     }
-    let mut q_i = vec![0.0f64; n];
+    // Pentru fiecare tronson: debitul fără incendiu și hidranții activi din aval.
+    let mut base = vec![0.0f64; n];
+    let mut active: Vec<Vec<f64>> = vec![Vec::new(); n];
     for &i in order.iter().rev() {
-        let sum_child_qi: f64 = children[i].iter().map(|&c| q_i[c]).sum();
+        let child_base: f64 = children[i].iter().map(|&c| base[c]).sum();
+        let mut fire: Vec<f64> = children[i].iter().flat_map(|&c| std::mem::take(&mut active[c])).collect();
         let s = &mut sections[i];
         s.q_own = s.q_linear * s.length;
         s.q_ie = s.q_ie_override.unwrap_or(if s.has_hydrant { hydrant_flow_ls } else { 0.0 });
-        s.q_f = s.q_f_override.unwrap_or(s.q_extern + s.q_ie + sum_child_qi);
-        s.q_i = s.q_i_override.unwrap_or(s.q_f + s.q_own);
+        fire.push(s.q_ie);
+        fire.sort_by(|a, b| b.total_cmp(a));
+        fire.truncate(fires);
+        let mut q_out = s.q_extern + child_base;
+        if let Some(q) = s.q_f_override {
+            q_out = q;
+            fire.clear();
+        }
+        s.q_f = q_out + fire.iter().sum::<f64>();
+        let mut q_in = q_out + s.q_own;
+        if let Some(q) = s.q_i_override {
+            q_in = q;
+            fire.clear();
+        }
+        s.q_i = q_in + fire.iter().sum::<f64>();
         s.q_c = s.q_c_override.unwrap_or((s.q_i + s.q_f) / 2.0);
-        q_i[i] = s.q_i;
+        base[i] = q_in;
+        active[i] = fire;
     }
 }
 
@@ -255,7 +292,7 @@ fn calculate_section_hydraulic(section: &mut NetworkSection, constants: &Network
         }
         _ => match find_standard_diameter(d_calc_mm) {
             None => {
-                clear_hydraulics(section, "oversized");
+                clear_hydraulics(section, REGIME_OVERSIZED);
                 return;
             }
             Some(d) => (d.d_ext, d.d_int),
@@ -271,7 +308,7 @@ fn calculate_section_hydraulic(section: &mut NetworkSection, constants: &Network
     let k = constants.roughness;
     let d_over_k = d_std_m / k;
 
-    let (lambda, regime) = if re < 4000.0 {
+    let (lambda, regime) = if re < RE_LAMINAR_MAX {
         (64.0 / re, "laminar".to_string())
     } else if re < 23.0 * d_over_k {
         (0.3164 / re.powf(0.25), "turbulent_smooth".to_string())
@@ -306,11 +343,11 @@ pub enum HydraulicError {
 
 /// Calculul hidraulic al tuturor tronsoanelor, scris direct în ele (debite, diametre, pierderi).
 /// La eroare tronsoanele rămân neschimbate.
-pub fn calculate_sections_in_place(sections: &mut [NetworkSection], constants: &NetworkConstants, hydrant_flow_ls: f64) -> Result<(), HydraulicError> {
+pub fn calculate_sections_in_place(sections: &mut [NetworkSection], constants: &NetworkConstants, hydrant_flow_ls: f64, fires: usize) -> Result<(), HydraulicError> {
     if detect_cycle(sections) {
         return Err(HydraulicError::CycleDetected);
     }
-    calculate_route_flows(sections, hydrant_flow_ls);
+    calculate_route_flows(sections, hydrant_flow_ls, fires);
     for s in sections.iter_mut() {
         calculate_section_hydraulic(s, constants);
     }
@@ -334,7 +371,7 @@ mod tests {
     fn route_flow_cascades_from_leaf_to_root() {
         let sections = vec![section("A", None, 50.0, 0.0, 0.02, false), section("B", Some("A"), 100.0, 0.0, 0.01, true)];
         let mut result = sections;
-        calculate_route_flows(&mut result, 5.0);
+        calculate_route_flows(&mut result, 5.0, 1);
         let a = result.iter().find(|s| s.id == "A").unwrap();
         let b = result.iter().find(|s| s.id == "B").unwrap();
 
@@ -355,7 +392,7 @@ mod tests {
     fn leaf_without_hydrant_or_extern_has_symmetric_qc() {
         let sections = vec![section("A", None, 100.0, 0.0, 0.005, false)];
         let mut result = sections;
-        calculate_route_flows(&mut result, 5.0);
+        calculate_route_flows(&mut result, 5.0, 1);
         let a = &result[0];
         // Qf = 0, Qi = q_own = 0.5, Qc = 0.25
         assert!((a.q_f - 0.0).abs() < 1e-9);
@@ -375,7 +412,7 @@ mod tests {
         s.q_i_override = Some(12.0);
         s.q_f_override = Some(8.0);
         let mut result = vec![s];
-        calculate_sections_in_place(&mut result, &constants(), 5.0).unwrap();
+        calculate_sections_in_place(&mut result, &constants(), 5.0, 1).unwrap();
         let a = &result[0];
         assert!((a.q_i - 12.0).abs() < 1e-9);
         assert!((a.q_f - 8.0).abs() < 1e-9);
@@ -390,7 +427,7 @@ mod tests {
         let mut s = section("A", None, 100.0, 0.0, 0.02, false);
         s.q_c_override = Some(5.0);
         let mut result = vec![s];
-        calculate_sections_in_place(&mut result, &constants(), 5.0).unwrap();
+        calculate_sections_in_place(&mut result, &constants(), 5.0, 1).unwrap();
         assert!((result[0].q_c - 5.0).abs() < 1e-9);
     }
 
@@ -402,7 +439,7 @@ mod tests {
         s.q_c_override = Some(10.0);
         s.d_std_int_override = Some(99.4); // rândul PEHD 110/99.4
         let mut result = vec![s];
-        calculate_sections_in_place(&mut result, &constants(), 5.0).unwrap();
+        calculate_sections_in_place(&mut result, &constants(), 5.0, 1).unwrap();
         let a = &result[0];
         assert!((a.d_std_int - 99.4).abs() < 1e-9);
         assert!((a.d_std_ext - 110.0).abs() < 1e-9);
@@ -417,9 +454,36 @@ mod tests {
         let mut b = section("B", Some("A"), 100.0, 0.0, 0.01, false);
         b.q_i_override = Some(4.0);
         let mut result = vec![section("A", None, 50.0, 0.0, 0.02, false), b];
-        calculate_route_flows(&mut result, 5.0);
+        calculate_route_flows(&mut result, 5.0, 1);
         assert!((result[0].q_f - 4.0).abs() < 1e-9);
         assert!((result[0].q_i - 5.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_simultaneous_fires_are_added_up() {
+        // Șase hidranți în serie, fiecare tronson cu 0.5 l/s consum.
+        let mut chain: Vec<NetworkSection> = (0..6).map(|i| section(&i.to_string(), (i > 0).then(|| (i - 1).to_string()).as_deref(), 200.0, 0.5, 0.0, true)).collect();
+        for (fires, expected) in [(0, 3.0), (1, 8.0), (2, 13.0), (9, 33.0)] {
+            calculate_route_flows(&mut chain, 5.0, fires);
+            assert!((chain[0].q_i - expected).abs() < 1e-9, "{fires} incendii: {}", chain[0].q_i);
+        }
+        // Pe ramuri diferite, trunchiul primește tot un singur hidrant (cel mai mare).
+        let mut c = section("C", Some("A"), 100.0, 0.0, 0.0, true);
+        c.q_ie_override = Some(10.0);
+        let mut tree = vec![section("A", None, 100.0, 0.0, 0.0, false), section("B", Some("A"), 100.0, 0.0, 0.0, true), c];
+        calculate_route_flows(&mut tree, 5.0, 1);
+        assert_eq!(tree.iter().map(|s| s.q_i).collect::<Vec<_>>(), [10.0, 5.0, 10.0]);
+    }
+
+    #[test]
+    fn laminar_formula_stops_at_re_2300() {
+        for (q, regime) in [(0.08, "laminar"), (0.09, "turbulent_smooth"), (0.14, "turbulent_smooth")] {
+            let mut s = section("A", None, 100.0, 0.0, 0.0, false);
+            (s.q_c_override, s.d_std_int_override) = (Some(q), Some(35.2));
+            let mut r = vec![s];
+            calculate_sections_in_place(&mut r, &constants(), 5.0, 1).unwrap();
+            assert_eq!(r[0].regime, regime, "Re = {}", r[0].re);
+        }
     }
 
     // Dp forțat manual, fără override pe Di STAS: snapping-ul folosește Dp-ul dat.
@@ -429,7 +493,7 @@ mod tests {
         s.q_c_override = Some(10.0);
         s.d_calc_override = Some(100.0);
         let mut result = vec![s];
-        calculate_sections_in_place(&mut result, &constants(), 5.0).unwrap();
+        calculate_sections_in_place(&mut result, &constants(), 5.0, 1).unwrap();
         let a = &result[0];
         assert!((a.d_calc - 100.0).abs() < 1e-9);
         // primul standard cu d_int ≥ 100 este 125/113.0

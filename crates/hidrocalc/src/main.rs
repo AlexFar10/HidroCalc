@@ -4,6 +4,7 @@
 mod app;
 mod canvas;
 mod charts;
+mod check_ui;
 mod db;
 mod estimate;
 mod export3d;

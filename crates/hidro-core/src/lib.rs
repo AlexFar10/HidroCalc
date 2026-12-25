@@ -3,8 +3,9 @@
 //! Logica de domeniu HidroCalc, independentă de interfață.
 //!
 //! - [`model`] — `ProjectData`, compatibil JSON cu aplicația React/Tauri
-//! - [`calculations`] — formulele NP 133 / PM 8/2-2013 (pașii 3–8)
+//! - [`calculations`] — formulele NP 133 / P 118/2-2013 (pașii 3–8)
 //! - [`pipeline`] — lanțul de calcul al pașilor 3–7 direct pe `ProjectData`
+//! - [`check`] — verificarea rețelei: presiuni, traseu critic, bilanț de debite
 //! - [`schema`] — schema rețelei: scară, import topologie tronsoane
 //! - [`defaults`] — valori implicite normative
 //! - [`export`] — date pentru documente, cantități, DXF, Memoriu tehnic (.docx)
@@ -14,6 +15,7 @@
 //! - [`elevation`] — cote de teren din DEM (dale Terrarium/SRTM, cu cache pe disc)
 
 pub mod calculations;
+pub mod check;
 pub mod defaults;
 pub mod elevation;
 pub mod export;

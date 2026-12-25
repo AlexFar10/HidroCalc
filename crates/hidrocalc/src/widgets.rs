@@ -405,14 +405,16 @@ pub fn result_card_dec(ui: &mut Ui, label: &str, value: f64, unit: &str, primary
 }
 
 /// Valoare centrată (etichetă deasupra, număr dedesubt), pentru tablouri de sinteză.
-pub fn metric_centered(ui: &mut Ui, label: &str, value: f64, unit: &str, decimals: usize) {
+/// O valoare lipsă (`None`) se afișează ca „-”.
+pub fn metric_centered(ui: &mut Ui, label: &str, value: impl Into<Option<f64>>, unit: &str, decimals: usize) {
     let p = pal(ui);
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         ui.label(RichText::new(label).size(12.0).color(p.muted));
         let mut job = egui::text::LayoutJob::default();
-        job.append(&fmt(value, decimals), 0.0, egui::text::TextFormat::simple(egui::FontId::monospace(22.0), p.ink));
-        if !unit.is_empty() {
+        let value = value.into();
+        job.append(&value.map_or("-".into(), |v| fmt(v, decimals)), 0.0, egui::text::TextFormat::simple(egui::FontId::monospace(22.0), p.ink));
+        if value.is_some() && !unit.is_empty() {
             job.append(unit, 5.0, egui::text::TextFormat::simple(egui::FontId::proportional(12.0), p.muted));
         }
         ui.label(job);

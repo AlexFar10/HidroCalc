@@ -101,7 +101,7 @@
     "Populația de perspectivă, calculată automat: N₀ × (1 + p/100)^t.": "Future population, computed automatically: N₀ × (1 + p/100)^t.",
     "Presiunea de serviciu necesară la branșament, funcție de regimul maxim al clădirilor de locuit. Sursă: NP 133.": "Service pressure required at the connection, depending on the maximum height regime of residential buildings. Source: NP 133.",
     "Presiunea minimă la hidranții interiori (informativ, pentru documentație). Sursă: P 118/2-2013.": "Minimum pressure at indoor hydrants (informative, for documentation). Source: P 118/2-2013.",
-    "Presiunea minimă necesară la hidranții exteriori (informativ). Sursă: P 118/2-2013, art. 6.30.": "Minimum pressure required at outdoor hydrants (informative). Source: P 118/2-2013, art. 6.30.",
+    "Presiunea minimă necesară la hidranții exteriori, folosită la verificarea presiunilor din rețea. Sursă: P 118/2-2013, art. 6.30.": "Minimum pressure required at outdoor hydrants, used to check the network pressures. Source: P 118/2-2013, art. 6.30.",
     "Rugozitatea absolută a peretelui conductei (k), folosită în Darcy-Weisbach. Pentru PEHD: ~0.0001 m.": "Absolute roughness of the pipe wall (k), used in Darcy-Weisbach. For HDPE: ~0.0001 m.",
     "Timpul de refacere a rezervei intangibile de incendiu. Sursă: NP 133.": "Time to restore the intangible fire reserve. Source: NP 133.",
     "Valoare subunitară (< 1). Implicit 0.15 conform NP 133. Reprezintă fracțiunea din debitul zilnic maxim necesară pentru compensarea variațiilor orare.": "Sub-unit value (< 1). Default 0.15 per NP 133. The fraction of the maximum daily flow needed to compensate hourly variations.",
@@ -125,7 +125,7 @@
       "turbulent_smooth": "Smooth turbulent",
       "turbulent_transition": "Transitional turbulent",
       "turbulent_quadratic": "Quadratic turbulent",
-      "oversized": "Diameter too large",
+      "oversized": "No diameter available",
       "none": "-"
     }
   },
@@ -383,7 +383,7 @@
     "colQi": "Qi [l/s]",
     "colQiTip": "Flow entering the section: Qi = Qf + q_own (q_own = q_lin × L)",
     "colQf": "Qf [l/s]",
-    "colQfTip": "Flow leaving the section: Qf = Q_ext + Qie + Σ Qi of child sections",
+    "colQfTip": "Flow leaving the section: end and downstream consumption plus the active hydrants (at most as many as the chosen simultaneous fires)",
     "colQie": "Qie [l/s]",
     "colQieTip": "Hydrant flow, if the section feeds a hydrant",
     "colQc": "Qc [l/s]",
@@ -411,7 +411,7 @@
     "colHr": "hr [m]",
     "colHrTip": "Total head loss on the section: hr = h_lin + h_loc (h_lin = ih × L, h_loc = ζ × Vef²/(2×9.81))",
     "colHnec": "Hnec [mH₂O]",
-    "colHnecTip": "Minimum required pressure at the consumer (Hb from Reservoir)",
+    "colHnecTip": "Minimum required pressure: Hb from Reservoir or, at hydrants, the hydrant minimum pressure if higher",
     "colSection": "Section",
     "colHPiezDown": "Piezo. elev. [mdMN]",
     "colHPiezDownTip": "Downstream piezometric elevation: upstream piezo elevation − hr",
@@ -444,7 +444,7 @@
     "reservoirVolume": "Reservoir volume",
     "totalNetworkLength": "Total network length",
     "sectionsCount": "No. of sections",
-    "totalNetworkLoss": "Total network losses",
+    "totalNetworkLoss": "Loss on critical path",
     "qZiMax": "Q daily max",
     "qOrMaxLs": "Max hourly flow",
     "chartFlows": "Flows per section [l/s]",
@@ -533,6 +533,9 @@
   },
   "export": {
     "doc": {
+      "pressureOk": "OK",
+      "pressureLow": "below minimum",
+      "pressureUnknown": "cannot be checked",
       "cantitati": "Bills of quantities",
       "mainSchema": "Main schema",
       "source": "Source / reservoir",
@@ -671,6 +674,21 @@
     "currency": "RON",
     "priceTip": "Unit price in RON, excl. VAT"
   },
+  "check": {
+    "title": "Network check",
+    "hint": "Pressures at the end of each section, with the fire at the worst location.",
+    "allOk": "✓ Pressures and flows are fine.",
+    "oversized": "Flow too large for the biggest catalogue diameter: {{names}}. Losses and downstream pressures cannot be computed. Split the flow over several pipes or enter a diameter manually.",
+    "lowPressure": "Insufficient pressure at {{count}} of {{total}} nodes: {{names}}. Increase the diameters along the path or raise the reservoir.",
+    "hydrants": "The network has {{have}} hydrants, but the Hydrants step sets {{need}} simultaneous fires. Add hydrants to the drawing or tick them on the sections.",
+    "flowLow": "{{in}} l/s enter the network, but {{need}} l/s are needed (Q_dim). Pipes may come out too small.",
+    "flowLowHint": "To cover the difference, add {{extra}} l/s·m to the distributed flow of every section.",
+    "flowHigh": "{{in}} l/s enter the network, more than the {{need}} l/s needed (Q_dim). Pipes may come out too large.",
+    "reservoirMissing": "Fill in the ground elevation and minimum pressure in the Reservoir step; pressures cannot be computed without them.",
+    "elevationsMissing": "The downstream ground elevation is missing for {{count}} of {{total}} sections; pressure is not checked there.",
+    "critical": "Most disadvantaged path: {{path}} (loss {{loss}} m).",
+    "unknown": "cannot be computed"
+  },
   "variants": {
     "title": "Variants",
     "hint": "Save the current network's indicators, change diameters or the layout in step 8 and save again, then compare.",
@@ -679,9 +697,9 @@
     "default": "Variant",
     "name": "Variant",
     "length": "Length",
-    "headloss": "Head loss",
+    "headloss": "Critical path loss",
     "vRange": "Velocities",
-    "outOfRange": "Sections outside 0.5–2.5 m/s",
+    "outOfRange": "Sections with unsuitable velocity or diameter",
     "cost": "Cost (RON)",
     "remove": "Remove variant"
   },

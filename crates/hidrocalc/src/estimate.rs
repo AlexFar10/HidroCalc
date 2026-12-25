@@ -4,7 +4,7 @@
 use crate::i18n::I18n;
 use crate::widgets::{self as w, fmt, pal};
 use eframe::egui::{self, RichText, Ui};
-use hidro_core::calculations::network::{velocity_out_of_range, NetworkSection};
+use hidro_core::calculations::network::NetworkSection;
 use hidro_core::export::quantities;
 use hidro_core::model::ProjectData;
 use hidro_core::pipeline::ProjectResults;
@@ -78,10 +78,10 @@ fn metrics(p: &ProjectData, r: &ProjectResults, t: &I18n) -> Value {
     let v: Vec<f64> = secs.iter().map(|s| s.v_real).filter(|v| *v > 0.0).collect();
     json!({
         "length": secs.iter().map(|s| s.length).sum::<f64>(),
-        "headloss": secs.iter().map(|s| s.h_tot).sum::<f64>(),
+        "criticalLoss": hidro_core::check::check_network(p, r).critical.map(|c| c.head_loss),
         "vMin": v.iter().cloned().fold(f64::MAX, f64::min),
         "vMax": v.iter().cloned().fold(0.0, f64::max),
-        "outOfRange": secs.iter().filter(|s| velocity_out_of_range(s.v_real)).count(),
+        "outOfRange": secs.iter().filter(|s| s.needs_attention()).count(),
         "cost": total_cost(p, r, t),
     })
 }
@@ -120,7 +120,9 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
             for (i, v) in list.iter().enumerate() {
                 ui.label(RichText::new(v.get("name").and_then(Value::as_str).unwrap_or("")).size(12.5));
                 ui.label(RichText::new(format!("{} m", fmt(num(v, "length"), 1))).monospace());
-                ui.label(RichText::new(format!("{} m", fmt(num(v, "headloss"), 3))).monospace());
+                // Variantele salvate înainte aveau suma tuturor ramurilor, care nu se poate compara.
+                let loss = v.get("criticalLoss").and_then(Value::as_f64);
+                ui.label(RichText::new(loss.map_or("-".into(), |x| format!("{} m", fmt(x, 3)))).monospace());
                 let vmin = num(v, "vMin");
                 ui.label(RichText::new(format!("{} – {} m/s", fmt(if vmin == f64::MAX { 0.0 } else { vmin }, 2), fmt(num(v, "vMax"), 2))).monospace());
                 let bad = num(v, "outOfRange") as usize;

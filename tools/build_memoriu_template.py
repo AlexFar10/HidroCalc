@@ -300,7 +300,7 @@ def build_body():
     b.append(P("{#retea.diametre}"))
     b.append(B("{lungime_km} km de conductă cu De = {de} [mm] (Di = {di} [mm]);"))
     b.append(P("{/retea.diametre}"))
-    b.append(P("{#retea.are_tronsoane}Vitezele reale de curgere sunt cuprinse între {retea.v_min} și {retea.v_max} [m/s], iar pierderea totală de sarcină pe tronsoanele calculate este de {retea.h_total} [m].{/retea.are_tronsoane}", align="both"))
+    b.append(P("{#retea.are_tronsoane}Vitezele reale de curgere sunt cuprinse între {retea.v_min} și {retea.v_max} [m/s].{/retea.are_tronsoane}{#retea.are_traseu_critic} Pe traseul cel mai dezavantajat ({retea.traseu_critic}), pierderea de sarcină este de {retea.h_traseu_critic} [m].{/retea.are_traseu_critic}", align="both"))
     b.append(P("{#desen.are_camine}Pe rețea sunt prevăzute {desen.camine_total} cămine ({desen.camine_gravitationale} cu golire gravitațională și {desen.camine_aeriene} cu aerisire), pentru manevrarea vanelor, golire și aerisire.{/desen.are_camine}", align="both"))
     b.append(P("{#desen.are_hidranti}Pentru stingerea incendiilor se prevăd hidranți exteriori supraterani: {desen.hidranti} buc.{/desen.are_hidranti}", align="both"))
     b.append(P("[[amplasarea căminelor, dimensiunile lor, subtraversările de drumuri și de căi ferate — dacă este cazul]]", align="both"))
@@ -364,6 +364,13 @@ def build_body():
         ["Tr.", "L [m]", "Q_c [l/s]", "D_calc [mm]", "De [mm]", "Di [mm]", "v [m/s]", "Re", "λ", "h_tot [m]"],
         [["{#retea.tronsoane}{nume}", "{lungime}", "{q_c}", "{d_calc}", "{de}", "{di}", "{v}", "{re}", "{lambda}", "{h_tot}{/retea.tronsoane}"]],
         [800, 900, 1000, 1000, 800, 800, 800, 900, 900, 1000],
+    ))
+    b.append(P("{#retea.are_nedimensionate}[[tronsoane fără diametru disponibil în catalog: {retea.nedimensionate}]]{/retea.are_nedimensionate}"))
+    b.append(P("{#retea.are_tronsoane}Debitul care intră în rețea este de {retea.q_intrare} [l/s], față de debitul de dimensionare de {retea.q_necesar} [l/s]. Presiunile disponibile la capătul aval al tronsoanelor, cu incendiul în poziția cea mai defavorabilă, sunt:{/retea.are_tronsoane}", align="both"))
+    b.append(table(
+        ["Tr.", "Cotă teren [m]", "Cotă piezometrică [m]", "Presiune [mH₂O]", "Necesar [mH₂O]", "Verificare"],
+        [["{#retea.presiuni}{nume}", "{cota}", "{cota_piezo}", "{presiune}", "{necesar}", "{verificare}{/retea.presiuni}"]],
+        [1200, 1500, 1700, 1500, 1500, 1600],
     ))
 
     # 5. ANTEMĂSURĂTOARE

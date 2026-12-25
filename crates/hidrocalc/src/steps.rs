@@ -18,7 +18,7 @@ pub fn show(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net:
         5 => step5(ui, t, p, r),
         6 => step6(ui, t, p, r),
         7 => step7(ui, t, p, r),
-        8 => crate::network_ui::step8(ui, t, p, net),
+        8 => crate::network_ui::step8(ui, t, p, r, net),
         _ => crate::network_ui::step9(ui, t, p, r, net),
     }
 }
@@ -401,7 +401,7 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) -> Opti
                     t.t("step5.minPressure").to_string(),
                     &mut h.min_pressure,
                     Some("bar"),
-                    Some(t.tip("Presiunea minimă necesară la hidranții exteriori (informativ). Sursă: P 118/2-2013, art. 6.30.")),
+                    Some(t.tip("Presiunea minimă necesară la hidranții exteriori, folosită la verificarea presiunilor din rețea. Sursă: P 118/2-2013, art. 6.30.")),
                 );
             });
             ui.add_space(8.0);

@@ -296,7 +296,7 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
                 ui.label(RichText::new(fmt(s.re, 0)).monospace().color(pl.muted));
                 ui.label(RichText::new(if s.d_over_k > 0.0 { fmt(s.d_over_k, 0) } else { "-".into() }).monospace().color(pl.muted));
                 ui.label(RichText::new(fmt(s.lambda, 4)).monospace().color(pl.muted));
-                ui.label(RichText::new(regime(t, &s.regime)).color(pl.muted));
+                ui.label(RichText::new(regime(t, &s.regime)).color(if s.is_oversized() { pl.danger } else { pl.muted }));
                 if editable && w::confirm_delete(ui, id.with("del"), t.t("common.delete"), t.t("home.deleteConfirm")) {
                     remove = Some(i);
                 }
@@ -362,6 +362,9 @@ fn inspector(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) {
         };
         let v_warn = velocity_out_of_range(s.v_real);
         kpi(ui, "Qc", format!("{} l/s", fmt(s.q_c, 4)), false);
+        if s.is_oversized() {
+            w::alert(ui, &t.tf("check.oversized", &[("names", &s.name)]), true);
+        }
         kpi(ui, "D ext", format!("{} mm", fmt(s.d_std_ext, 0)), false);
         kpi(ui, "v", format!("{} m/s", fmt(s.v_real, 3)), v_warn);
         kpi(ui, "Re", fmt(s.re, 0), false);
@@ -426,7 +429,7 @@ pub fn step8_bar(ui: &mut Ui, t: &I18n, st: &mut NetworkUi) {
     ui.add_space(4.0);
 }
 
-pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) -> Option<u32> {
+pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st: &mut NetworkUi) -> Option<u32> {
     let pl = pal(ui);
     let mut go = None;
     let title = t.list("steps.names").get(7).cloned().unwrap_or_default();
@@ -567,6 +570,10 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: &mut NetworkUi) -> 
                     });
                 }
             });
+            if st.error.is_none() {
+                ui.add_space(10.0);
+                crate::check_ui::card(ui, t, p, r);
+            }
         }
     }
     if let Some(g) = w::step_nav(ui, t, Some(7), Some(9)) {
@@ -581,7 +588,7 @@ pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net
         w::step_header(ui, t.t("step9.title"), t.t("step9.subtitle"));
         let secs = &p.network_sections;
         let total_len: f64 = secs.iter().map(|s| s.length).sum();
-        let total_h: f64 = secs.iter().map(|s| s.h_tot).sum();
+        let critical = hidro_core::check::check_network(p, r).critical.filter(|_| net.error.is_none());
         w::card(ui, |ui| {
             ui.columns(4, |c| {
                 w::metric_centered(&mut c[0], t.t("step9.maxHourlyFlow"), r.water_demand.q_s_or_max, "m³/h", 3);
@@ -591,7 +598,7 @@ pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net
             });
             ui.add_space(14.0);
             ui.columns(4, |c| {
-                w::metric_centered(&mut c[0], t.t("step9.totalNetworkLoss"), total_h, "m", 4);
+                w::metric_centered(&mut c[0], t.t("step9.totalNetworkLoss"), critical.map(|c| c.head_loss), "m", 2);
                 w::metric_centered(&mut c[1], t.t("step9.qZiMax"), r.water_demand.q_s_zi_max, "m³/zi", 3);
                 w::metric_centered(&mut c[2], t.t("step9.qOrMaxLs"), r.water_demand.q_s_or_max_ls, "l/s", 3);
             });
@@ -637,6 +644,11 @@ pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net
             return go;
         }
 
+        match &net.error {
+            Some(e) => w::alert(ui, &error_text(t, e), true),
+            None => crate::check_ui::card(ui, t, p, r),
+        }
+        ui.add_space(10.0);
         let labels: Vec<String> = secs.iter().map(|s| s.name.clone()).collect();
         ui.columns(2, |c| {
             w::card(&mut c[0], |ui| {

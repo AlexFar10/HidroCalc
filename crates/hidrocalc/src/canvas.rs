@@ -1356,8 +1356,8 @@ impl CanvasUi {
             let sel = self.is_selected(&el.id);
             let section = schema::section_for(el, &p.network_sections);
             let q = section.map(|s| s.q_c);
-            // Viteza în afara intervalului recomandat: tronsonul se colorează în roșu.
-            let warn = el.kind == SchemaKind::Tronson && section.is_some_and(|s| hidro_core::calculations::network::velocity_out_of_range(s.v_real));
+            // Fără diametru sau cu viteza în afara intervalului recomandat: tronsonul se colorează în roșu.
+            let warn = el.kind == SchemaKind::Tronson && section.is_some_and(|s| s.needs_attention());
             draw_element(&painter, cl, el, sel, q, warn, sp, sc, vs, z, mpp);
         }
 

@@ -5,6 +5,7 @@
 use super::quantities;
 use super::{pipe_depth, round, Tr};
 use crate::calculations::network::NetworkSection;
+use crate::check::check_network;
 use crate::model::ProjectData;
 use crate::model::SchemaKind;
 use crate::pipeline::ProjectResults;
@@ -82,8 +83,26 @@ pub fn build(p: &ProjectData, res: &ProjectResults, secs: &[NetworkSection], tod
     let els = flatten_with_group(&p.network_schema);
     let n_of = |k: SchemaKind| els.iter().filter(|(e, _)| e.kind == k).count();
     let (n_cg, n_ca) = (n_of(SchemaKind::CaminGrav), n_of(SchemaKind::CaminAer));
-    let v_min = secs.iter().map(|s| s.v_real).fold(f64::INFINITY, f64::min);
-    let v_max = secs.iter().map(|s| s.v_real).fold(f64::NEG_INFINITY, f64::max);
+    // Tronsoanele fără diametru au viteza 0 și nu intră în interval.
+    let speeds = || secs.iter().map(|s| s.v_real).filter(|v| *v > 0.0);
+    let (v_min, v_max) = (speeds().fold(f64::INFINITY, f64::min), speeds().fold(f64::NEG_INFINITY, f64::max));
+    let check = check_network(p, res);
+    let or_dash = |v: Option<f64>| v.map_or_else(|| json!("–"), |x| r(x, 2));
+    let presiuni: Vec<Value> = check
+        .nodes
+        .iter()
+        .map(|n| {
+            json!({
+                "nume": n.name, "cota": or_dash(n.cota), "cota_piezo": or_dash(n.values.h_piez_down),
+                "presiune": or_dash(n.values.pressure_down), "necesar": r(n.required, 2),
+                "verificare": t(match n.ok() {
+                    Some(true) => "export.doc.pressureOk",
+                    Some(false) => "export.doc.pressureLow",
+                    None => "export.doc.pressureUnknown",
+                }, &[]),
+            })
+        })
+        .collect();
     json!({
         "proiect": {
             "nume": g.name, "localitate": g.locality, "judet": g.county, "beneficiar": g.beneficiary,
@@ -157,10 +176,18 @@ pub fn build(p: &ProjectData, res: &ProjectResults, secs: &[NetworkSection], tod
             "adancime_pozare": pipe_depth(p),
             "rugozitate": nc.roughness, "viscozitate": nc.viscosity, "viteza_economica": nc.economic_velocity,
             "h_total": r(secs.iter().map(|s| s.h_tot).sum(), 4),
-            "v_min": if secs.is_empty() { Value::Null } else { r(v_min, 3) },
-            "v_max": if secs.is_empty() { Value::Null } else { r(v_max, 3) },
+            "v_min": r(v_min, 3),
+            "v_max": r(v_max, 3),
             "are_tronsoane": !secs.is_empty(),
             "tronsoane": tronsoane,
+            "are_traseu_critic": check.critical.is_some(),
+            "traseu_critic": check.critical.as_ref().map(|c| c.names.join(" – ")),
+            "h_traseu_critic": ro(check.critical.as_ref().map(|c| c.head_loss), 2),
+            "presiuni": presiuni,
+            "are_nedimensionate": !check.oversized.is_empty(),
+            "nedimensionate": check.oversized.join(", "),
+            "q_intrare": r(check.q_in, 2),
+            "q_necesar": r(check.q_needed, 2),
             "diametre": qty.pipes.iter().enumerate().map(|(i, g)| json!({
                 "nr": i + 1, "de": g.de, "di": g.di, "lungime": g.lungime, "lungime_km": r(g.lungime / 1000.0, 2), "tronsoane": g.tronsoane,
             })).collect::<Vec<_>>(),
@@ -239,6 +266,14 @@ mod template_tests {
         p.general.name = "Proiect de test".into();
         p.general.locality = "Localitate".into();
         p.consumers.inhabitants = 1000.0;
+        // Un tronson fără diametru și unul cu presiune prea mică.
+        (p.reservoir.cota_teren, p.reservoir.hb) = (100.0, 14.0);
+        for (name, q) in [("Tr1", 1.0), ("Tr2", 150.0)] {
+            let mut s = NetworkSection::new(name.into(), name.into());
+            (s.length, s.q_extern, s.cota_down) = (100.0, q, Some(110.0));
+            p.network_sections.push(s);
+        }
+        crate::pipeline::compute_network(&mut p).unwrap();
         let res = crate::pipeline::compute(&p);
         let data = build(&p, &res, &p.network_sections, "01.01.2026", &tr);
         let (bytes, missing) = docx::render(MEMORIU_TEMPLATE, &data).expect("randare");
@@ -252,7 +287,7 @@ mod template_tests {
         }
         let mut doc = String::new();
         z.by_name("word/document.xml").unwrap().read_to_string(&mut doc).unwrap();
-        assert!(doc.contains("Proiect de test"), "numele proiectului trebuie să apară");
+        assert!(doc.contains("Proiect de test") && doc.contains("export.doc.pressureLow") && doc.contains("Tr1"), "numele proiectului trebuie să apară");
         assert!(doc.contains("[de completat:"), "locurile de completat trebuie să rămână");
     }
 }

@@ -90,7 +90,7 @@
       "turbulent_smooth": "Turbulent neted",
       "turbulent_transition": "Turbulent pre-pătratic",
       "turbulent_quadratic": "Turbulent pătratic",
-      "oversized": "Diametru prea mare",
+      "oversized": "Fără diametru disponibil",
       "none": "-"
     }
   },
@@ -348,7 +348,7 @@
     "colQi": "Qi [l/s]",
     "colQiTip": "Debitul care intră în tronson: Qi = Qf + q_own (q_own = q_lin × L)",
     "colQf": "Qf [l/s]",
-    "colQfTip": "Debitul care iese din tronson: Qf = Q_ext + Qie + Σ Qi ale tronsoanelor copil",
+    "colQfTip": "Debitul care iese din tronson: consumul de la capăt și din aval, plus hidranții activi (cel mult câte incendii simultane sunt alese)",
     "colQie": "Qie [l/s]",
     "colQieTip": "Debitul de hidrant, dacă tronsonul alimentează un hidrant",
     "colQc": "Qc [l/s]",
@@ -376,7 +376,7 @@
     "colHr": "hr [m]",
     "colHrTip": "Pierderea de sarcină totală pe tronson: hr = h_lin + h_loc (h_lin = ih × L, h_loc = ζ × Vef²/(2×9.81))",
     "colHnec": "Hnec [mH₂O]",
-    "colHnecTip": "Presiunea minimă necesară la consumator (Hb din Rezervor)",
+    "colHnecTip": "Presiunea minimă necesară: Hb din Rezervor sau, la hidranți, presiunea minimă a hidrantului dacă e mai mare",
     "colSection": "Tronson",
     "colHPiezDown": "Cote piezo [mdMN]",
     "colHPiezDownTip": "Cota piezometrică aval: cota piezo amonte − hr",
@@ -409,7 +409,7 @@
     "reservoirVolume": "Volum rezervor",
     "totalNetworkLength": "Lungime totală rețea",
     "sectionsCount": "Nr. tronsoane",
-    "totalNetworkLoss": "Pierderi totale rețea",
+    "totalNetworkLoss": "Pierdere pe traseul critic",
     "qZiMax": "Q zi max",
     "qOrMaxLs": "Debit or max",
     "chartFlows": "Debite pe tronsoane [l/s]",
@@ -498,6 +498,9 @@
   },
   "export": {
     "doc": {
+      "pressureOk": "corespunde",
+      "pressureLow": "sub minim",
+      "pressureUnknown": "nu se poate verifica",
       "cantitati": "Liste de cantități",
       "mainSchema": "Schema principală",
       "source": "Sursă / rezervor",
@@ -636,6 +639,21 @@
     "currency": "lei",
     "priceTip": "Preț unitar în lei, fără TVA"
   },
+  "check": {
+    "title": "Verificarea rețelei",
+    "hint": "Presiunile la capătul fiecărui tronson, cu incendiul în locul cel mai defavorabil.",
+    "allOk": "✓ Presiunile și debitele sunt în regulă.",
+    "oversized": "Debit prea mare pentru cel mai mare diametru din catalog: {{names}}. Pierderile și presiunile din aval nu se pot calcula. Împărțiți debitul pe mai multe conducte sau introduceți manual un diametru.",
+    "lowPressure": "Presiune insuficientă la {{count}} din {{total}} noduri: {{names}}. Măriți diametrele de pe traseu sau ridicați rezervorul.",
+    "hydrants": "Rețeaua are {{have}} hidranți, dar în pasul Hidranți sunt alese {{need}} incendii simultane. Adăugați hidranți pe desen sau bifați-i la tronsoane.",
+    "flowLow": "În rețea intră {{in}} l/s, dar sunt necesari {{need}} l/s (Q_dim). Conductele pot ieși prea mici.",
+    "flowLowHint": "Pentru a acoperi diferența, adăugați {{extra}} l/s·m la debitul distribuit al fiecărui tronson.",
+    "flowHigh": "În rețea intră {{in}} l/s, mai mult decât cei {{need}} l/s necesari (Q_dim). Conductele pot ieși prea mari.",
+    "reservoirMissing": "Completați cota terenului și presiunea minimă în pasul Rezervor; fără ele presiunile nu se pot calcula.",
+    "elevationsMissing": "Lipsește cota terenului la capătul aval pentru {{count}} din {{total}} tronsoane; acolo presiunea nu este verificată.",
+    "critical": "Traseul cel mai dezavantajat: {{path}} (pierdere {{loss}} m).",
+    "unknown": "nu se poate calcula"
+  },
   "variants": {
     "title": "Variante",
     "hint": "Salvați indicatorii rețelei curente, schimbați diametrele sau traseul în pasul 8 și salvați din nou, apoi comparați.",
@@ -644,9 +662,9 @@
     "default": "Varianta",
     "name": "Variantă",
     "length": "Lungime",
-    "headloss": "Pierdere sarcină",
+    "headloss": "Pierdere traseu critic",
     "vRange": "Viteze",
-    "outOfRange": "Tronsoane în afara 0,5–2,5 m/s",
+    "outOfRange": "Tronsoane cu viteză sau diametru nepotrivit",
     "cost": "Cost (lei)",
     "remove": "Șterge varianta"
   },

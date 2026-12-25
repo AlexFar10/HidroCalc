@@ -1,5 +1,15 @@
 # Jurnal de modificări
 
+## Nelansat
+
+**Calcul**
+- Verificarea rețelei (pașii 8 și 9, memoriu): presiunea la fiecare nod, traseul cel mai dezavantajat și avertismente.
+- Hidranții nu se mai adună toți: pe fiecare tronson se iau cel mult câte incendii simultane sunt alese. **Diametrele din proiectele existente cu mai mulți hidranți pot scădea.**
+- Avertisment când debitul rețelei diferă cu peste 5% de Q_dim sau când sunt mai puțini hidranți decât incendii.
+- Un tronson fără diametru disponibil nu mai trece drept tronson cu pierdere zero.
+- Formula laminară se aplică până la Re = 2300 (înainte 4000).
+- „Pierderi totale rețea” (suma tuturor ramurilor) a devenit pierderea pe traseul critic.
+
 ## 0.2.0
 
 **Desen 2D**
