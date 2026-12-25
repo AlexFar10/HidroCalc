@@ -52,7 +52,7 @@ pub fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
 /// Cât lipsește din debitul distribuit al fiecărui tronson [l/s·m] ca rețeaua să primească
 /// Q_dim; `None` dacă debitul e destul sau dacă lipsesc hidranți.
 fn missing_linear_flow(c: &NetworkCheck) -> Option<f64> {
-    (c.balance() == FlowBalance::TooLow && c.hydrants >= c.fires && c.total_length > 0.0).then(|| (c.q_needed - c.q_in) / c.total_length)
+    (c.balance() == FlowBalance::TooLow && c.hydrants >= c.fires && c.total_length > 0.0).then_some((c.q_needed - c.q_in) / c.total_length)
 }
 
 /// Nu desenează nimic dacă rețeaua nu are tronsoane. Întoarce debitul distribuit de adăugat,
