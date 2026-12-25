@@ -494,7 +494,7 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
             let c = &mut p.network_constants;
             w::card(ui, |ui| {
                 w::section_title(ui, t.t("step8.tabConstants"));
-                ui.columns(3, |col| {
+                w::cols(ui, 3, 230.0, |col| {
                     w::num_field(
                         &mut col[0],
                         t.t("step8.roughness"),
@@ -545,9 +545,11 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
                 w::alert(ui, t.t("check.tableStale"), false);
                 ui.add_space(6.0);
             }
+            // Panoul tronsonului ales stă lângă tabel sau, în ferestre mici, sub el.
             let has_sel = st.selected.is_some();
+            let beside = has_sel && ui.available_width() >= 860.0;
             ui.horizontal_top(|ui| {
-                let table_w = if has_sel { ui.available_width() - 278.0 - 2.0 * ui.spacing().item_spacing.x } else { ui.available_width() };
+                let table_w = if beside { ui.available_width() - 278.0 - 2.0 * ui.spacing().item_spacing.x } else { ui.available_width() };
                 ui.vertical(|ui| {
                     ui.set_width(table_w);
                     w::card(ui, |ui| {
@@ -590,7 +592,7 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
                         }
                     });
                 });
-                if has_sel {
+                if beside {
                     ui.add_space(10.0);
                     ui.vertical(|ui| {
                         ui.set_width(268.0);
@@ -598,6 +600,10 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
                     });
                 }
             });
+            if has_sel && !beside {
+                ui.add_space(10.0);
+                inspector(ui, t, p, st);
+            }
             if st.error.is_none() {
                 ui.add_space(10.0);
                 let card = ui.scope(|ui| crate::check_ui::card(ui, t, p, r)).response;
@@ -671,7 +677,7 @@ fn summary_metrics(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, n
             if i > 0 {
                 ui.add_space(14.0);
             }
-            ui.columns(4, |c| {
+            w::cols(ui, 4, 170.0, |c| {
                 for (k, (key, value, unit, dec)) in row.into_iter().enumerate() {
                     w::metric_centered(&mut c[k], t.t(key), value.filter(|v| v.is_finite()), unit, dec);
                 }
@@ -685,7 +691,7 @@ fn network_results(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResult
     let pl = pal(ui);
     let secs = &p.network_sections;
     let labels: Vec<String> = secs.iter().map(|s| s.name.clone()).collect();
-    ui.columns(2, |c| {
+    w::cols(ui, 2, 320.0, |c| {
         w::card(&mut c[0], |ui| {
             ui.label(RichText::new(t.t("step9.chartFlows")).strong());
             charts::bars(ui, &labels, &[(secs.iter().map(|s| s.q_c).collect(), charts::CYAN, "Qc".into())], "l/s", 230.0);
@@ -812,6 +818,7 @@ fn export_panel(ui: &mut Ui, t: &I18n, p: &ProjectData, st: &mut NetworkUi) {
                     });
                     ui.add_enabled_ui(on, |ui| {
                         ui.vertical(|ui| {
+                            ui.set_max_width((ui.available_width() - 150.0).max(120.0));
                             ui.label(RichText::new(t.t(&format!("exp.{key}"))).color(pl.ink));
                             ui.label(RichText::new(t.t(&format!("exp.{key}Desc"))).size(12.0).color(pl.muted));
                         });

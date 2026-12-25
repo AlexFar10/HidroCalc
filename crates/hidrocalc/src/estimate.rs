@@ -46,30 +46,32 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
             return;
         }
         let mut total = 0.0;
-        egui::Grid::new("estimate_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
-            for h in ["estimate.item", "estimate.um", "estimate.qty", "estimate.unitPrice", "estimate.value"] {
-                ui.label(RichText::new(t.t(h)).size(12.0).strong().color(pl.muted));
-            }
-            ui.end_row();
-            for it in &q.items {
-                let mut price = price_of(&pr, it);
-                ui.label(RichText::new(&it.denumire).size(12.5));
-                ui.label(RichText::new(&it.um).size(12.0).color(pl.muted));
-                ui.label(RichText::new(fmt(it.cantitate, 2)).monospace());
-                if ui
-                    .add(egui::DragValue::new(&mut price).speed(1.0).range(0.0..=1.0e9).min_decimals(0).max_decimals(2).custom_parser(w::parse_decimal))
-                    .on_hover_text(t.t("estimate.priceTip"))
-                    .changed()
-                {
-                    pr.remove(&it.denumire);
-                    pr.insert(it.key.clone(), json!(price));
-                    changed = true;
+        egui::ScrollArea::horizontal().id_salt("estimate_grid_scroll").auto_shrink([false, true]).show(ui, |ui| {
+            egui::Grid::new("estimate_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
+                for h in ["estimate.item", "estimate.um", "estimate.qty", "estimate.unitPrice", "estimate.value"] {
+                    ui.label(RichText::new(t.t(h)).size(12.0).strong().color(pl.muted));
                 }
-                let v = it.cantitate * price;
-                total += v;
-                ui.label(RichText::new(fmt(v, 2)).monospace());
                 ui.end_row();
-            }
+                for it in &q.items {
+                    let mut price = price_of(&pr, it);
+                    ui.label(RichText::new(&it.denumire).size(12.5));
+                    ui.label(RichText::new(&it.um).size(12.0).color(pl.muted));
+                    ui.label(RichText::new(fmt(it.cantitate, 2)).monospace());
+                    if ui
+                        .add(egui::DragValue::new(&mut price).speed(1.0).range(0.0..=1.0e9).min_decimals(0).max_decimals(2).custom_parser(w::parse_decimal))
+                        .on_hover_text(t.t("estimate.priceTip"))
+                        .changed()
+                    {
+                        pr.remove(&it.denumire);
+                        pr.insert(it.key.clone(), json!(price));
+                        changed = true;
+                    }
+                    let v = it.cantitate * price;
+                    total += v;
+                    ui.label(RichText::new(fmt(v, 2)).monospace());
+                    ui.end_row();
+                }
+            });
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -105,7 +107,7 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
         ui.label(RichText::new(t.t("variants.title")).strong());
         ui.label(RichText::new(t.t("variants.hint")).size(12.0).color(pl.muted));
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.add(egui::TextEdit::singleline(name).hint_text(t.t("variants.nameHint")).desired_width(200.0));
             if w::secondary_button(ui, t.t("variants.save")).clicked() && !p.network_sections.is_empty() {
                 let label = if name.trim().is_empty() { format!("{} {}", t.t("variants.default"), list.len() + 1) } else { name.trim().to_string() };
@@ -121,28 +123,30 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
         }
         ui.add_space(6.0);
         let mut remove = None;
-        egui::Grid::new("variants_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
-            for h in ["variants.name", "variants.length", "variants.headloss", "variants.vRange", "variants.outOfRange", "variants.cost", ""] {
-                ui.label(RichText::new(if h.is_empty() { "" } else { t.t(h) }).size(12.0).strong().color(pl.muted));
-            }
-            ui.end_row();
-            let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-            for (i, v) in list.iter().enumerate() {
-                ui.label(RichText::new(v.get("name").and_then(Value::as_str).unwrap_or("")).size(12.5));
-                ui.label(RichText::new(format!("{} m", fmt(num(v, "length"), 1))).monospace());
-                // Variantele salvate înainte aveau suma tuturor ramurilor, care nu se poate compara.
-                let loss = v.get("criticalLoss").and_then(Value::as_f64);
-                ui.label(RichText::new(loss.map_or("-".into(), |x| format!("{} m", fmt(x, 3)))).monospace());
-                let vmin = num(v, "vMin");
-                ui.label(RichText::new(format!("{} – {} m/s", fmt(if vmin == f64::MAX { 0.0 } else { vmin }, 2), fmt(num(v, "vMax"), 2))).monospace());
-                let bad = num(v, "outOfRange") as usize;
-                ui.label(RichText::new(bad.to_string()).monospace().color(if bad > 0 { pl.danger } else { pl.ink }));
-                ui.label(RichText::new(fmt(num(v, "cost"), 0)).monospace());
-                if ui.small_button("✕").on_hover_text(t.t("variants.remove")).clicked() {
-                    remove = Some(i);
+        egui::ScrollArea::horizontal().id_salt("variants_grid_scroll").auto_shrink([false, true]).show(ui, |ui| {
+            egui::Grid::new("variants_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
+                for h in ["variants.name", "variants.length", "variants.headloss", "variants.vRange", "variants.outOfRange", "variants.cost", ""] {
+                    ui.label(RichText::new(if h.is_empty() { "" } else { t.t(h) }).size(12.0).strong().color(pl.muted));
                 }
                 ui.end_row();
-            }
+                let num = |v: &Value, k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+                for (i, v) in list.iter().enumerate() {
+                    ui.label(RichText::new(v.get("name").and_then(Value::as_str).unwrap_or("")).size(12.5));
+                    ui.label(RichText::new(format!("{} m", fmt(num(v, "length"), 1))).monospace());
+                    // Variantele salvate înainte aveau suma tuturor ramurilor, care nu se poate compara.
+                    let loss = v.get("criticalLoss").and_then(Value::as_f64);
+                    ui.label(RichText::new(loss.map_or("-".into(), |x| format!("{} m", fmt(x, 3)))).monospace());
+                    let vmin = num(v, "vMin");
+                    ui.label(RichText::new(format!("{} – {} m/s", fmt(if vmin == f64::MAX { 0.0 } else { vmin }, 2), fmt(num(v, "vMax"), 2))).monospace());
+                    let bad = num(v, "outOfRange") as usize;
+                    ui.label(RichText::new(bad.to_string()).monospace().color(if bad > 0 { pl.danger } else { pl.ink }));
+                    ui.label(RichText::new(fmt(num(v, "cost"), 0)).monospace());
+                    if ui.small_button("✕").on_hover_text(t.t("variants.remove")).clicked() {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
         });
         if let Some(i) = remove {
             list.remove(i);

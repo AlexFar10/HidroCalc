@@ -80,10 +80,10 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
     let pipe_r = |de: f64| span * 0.0025 * ((de.max(63.0) / 110.0) as f32).sqrt();
     let mut groups: Vec<(String, Scene3)> = Vec::new();
 
-    // Teren: culori hipsometrice (verde → galben → maro), normale netede, semitransparent
+    // Teren: culori hipsometrice stinse (verde → nisip → maro), normale netede, semitransparent
     if let Some(tr) = &scene.terrain {
         let mut s3 = Scene3::default();
-        let (low, mid, high) = (rgb(0x4D7C0F), rgb(0xCA8A04), rgb(0x7C2D12));
+        let (low, mid, high) = (rgb(0x6B7F5A), rgb(0xB09A6A), rgb(0x7A5A48));
         let range = (tr.max_h - tr.min_h).max(0.01) as f32;
         let pos: Vec<[f32; 3]> = tr.positions.iter().map(|v| f3(*v)).collect();
         let idx = |i: usize, j: usize| j * tr.nx + i;
@@ -119,7 +119,7 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
     // Conducte: sub pământ (stratul 0), tuburi împărțite în bucăți pentru sortare
     for p in &scene.pipes {
         let mut s3 = Scene3 { layer: 0, ..Default::default() };
-        let col = p.color.as_deref().and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).filter(|c| *c != 0x1A1A1A).map(rgb).unwrap_or(rgb(0x2563EB));
+        let col = p.color.as_deref().and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).filter(|c| *c != 0x1A1A1A).map(rgb).unwrap_or(rgb(0x3E6A94));
         for seg in p.axis.windows(2) {
             let (a, b) = (f3(seg[0]), f3(seg[1]));
             let len = m3::dot(m3::sub(b, a), m3::sub(b, a)).sqrt();
@@ -137,7 +137,7 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
         }
         s3.layer = 2;
         for seg in p.ground.windows(2) {
-            s3.line(f3(seg[0]), f3(seg[1]), Color32::from_rgb(0xA1, 0x62, 0x07), 1.5, true);
+            s3.line(f3(seg[0]), f3(seg[1]), Color32::from_rgb(0x8A, 0x70, 0x48), 1.5, true);
         }
         groups.push((format!("Conducta {}", p.label), s3));
     }
@@ -162,20 +162,20 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
         };
         match n.kind {
             SchemaKind::Hidrant => {
-                s3.cylinder(g, up(h * 0.8), h * 0.15, h * 0.12, 10, rgb(0xDC2626), 1.0, true);
-                s3.sphere(up(h * 0.82), h * 0.14, rgb(0xB91C1C));
-                s3.cylinder([g[0] - h * 0.21, g[1] + h * 0.55, g[2]], [g[0] + h * 0.21, g[1] + h * 0.55, g[2]], h * 0.05, h * 0.05, 6, rgb(0x991B1B), 1.0, true);
+                s3.cylinder(g, up(h * 0.8), h * 0.15, h * 0.12, 10, rgb(0x6B5B8C), 1.0, true);
+                s3.sphere(up(h * 0.82), h * 0.14, rgb(0x5C4E79));
+                s3.cylinder([g[0] - h * 0.21, g[1] + h * 0.55, g[2]], [g[0] + h * 0.21, g[1] + h * 0.55, g[2]], h * 0.05, h * 0.05, 6, rgb(0x4E4267), 1.0, true);
             }
             SchemaKind::Rezervor => {
-                s3.cylinder(g, up(h * 0.8), h * 0.7, h * 0.7, 16, rgb(0x94A3B8), 1.0, true);
-                s3.cylinder(up(h * 0.8), up(h), h * 0.74, 0.0, 16, rgb(0x64748B), 1.0, false);
+                s3.cylinder(g, up(h * 0.8), h * 0.7, h * 0.7, 16, rgb(0x9CA6AF), 1.0, true);
+                s3.cylinder(up(h * 0.8), up(h), h * 0.74, 0.0, 16, rgb(0x6F7982), 1.0, false);
             }
-            SchemaKind::Sursa => s3.bx(g, h * 0.9, h * 0.7, h * 0.9, rgb(0x0D9488), 1.0),
+            SchemaKind::Sursa => s3.bx(g, h * 0.9, h * 0.7, h * 0.9, rgb(0x4F7F79), 1.0),
             SchemaKind::CaminGrav | SchemaKind::CaminAer => {
-                let c = if n.kind == SchemaKind::CaminGrav { rgb(0x1D4ED8) } else { rgb(0x3B82F6) };
+                let c = if n.kind == SchemaKind::CaminGrav { rgb(0x3F5F86) } else { rgb(0x5F82A6) };
                 s3.cylinder(up(-h * 0.5), g, h * 0.3, h * 0.3, 10, c, 1.0, true);
             }
-            SchemaKind::Subsistem => s3.bx(g, h * 1.6, h * 0.3, h, rgb(0x14B8A6), 0.6),
+            SchemaKind::Subsistem => s3.bx(g, h * 1.6, h * 0.3, h, rgb(0x6E9A94), 0.6),
             _ => {}
         }
         let label = if n.label.is_empty() { name.to_string() } else { format!("{name} {}", n.label) };
@@ -184,7 +184,7 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
     if !scene.topo.is_empty() {
         let mut s3 = Scene3 { layer: 2, ..Default::default() };
         for tp in &scene.topo {
-            s3.sphere(f3(*tp), h * 0.12, rgb(0x16A34A));
+            s3.sphere(f3(*tp), h * 0.12, rgb(0x4E8F6E));
         }
         groups.push(("Puncte topo".into(), s3));
     }
@@ -440,7 +440,7 @@ impl View3D {
         w::describe(&resp, egui::Role::Canvas, t.t("view3d.a11yLabel"));
         let painter = ui.painter_at(rect);
         if p.network_schema.is_empty() {
-            painter.rect_filled(rect, 10.0, Color32::from_rgb(0xEE, 0xF2, 0xF6));
+            painter.rect_filled(rect, 10.0, Color32::from_rgb(0xEF, 0xF0, 0xF1));
             painter.text(rect.center(), Align2::CENTER_CENTER, t.t("view3d.empty"), FontId::proportional(14.0), pl.muted);
             return;
         }
@@ -566,7 +566,7 @@ impl View3D {
     fn draw(&self, painter: &egui::Painter, cam: &Camera, scene: &Scene, rect: Rect, dark: bool) {
         use crate::mesh3d::{self as m3, Scene3};
         // Fundal în degrade (cer)
-        let (top, bottom) = if dark { (Color32::from_rgb(0x0B, 0x12, 0x20), Color32::from_rgb(0x1A, 0x24, 0x36)) } else { (Color32::from_rgb(0xDC, 0xE6, 0xF2), Color32::from_rgb(0xF4, 0xF6, 0xFA)) };
+        let (top, bottom) = if dark { (Color32::from_rgb(0x14, 0x16, 0x18), Color32::from_rgb(0x26, 0x2A, 0x2E)) } else { (Color32::from_rgb(0xDF, 0xE3, 0xE7), Color32::from_rgb(0xF5, 0xF6, 0xF7)) };
         let mut bg = Mesh::default();
         for (p, c) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), bottom), (rect.left_bottom(), bottom)] {
             bg.colored_vertex(p, c);
@@ -582,7 +582,7 @@ impl View3D {
         // Grila de bază (gridHelper)
         let gy = 0.0;
         let half = span * 0.8;
-        let (gc, gc2) = if dark { (Color32::from_rgb(0x33, 0x41, 0x55), Color32::from_rgb(0x1E, 0x29, 0x3B)) } else { (Color32::from_rgb(0x94, 0xA3, 0xB8), Color32::from_rgb(0xCB, 0xD5, 0xE1)) };
+        let (gc, gc2) = if dark { (Color32::from_rgb(0x45, 0x4B, 0x52), Color32::from_rgb(0x2C, 0x30, 0x35)) } else { (Color32::from_rgb(0x9C, 0xA4, 0xAC), Color32::from_rgb(0xD0, 0xD4, 0xD8)) };
         for i in 0..=32 {
             let t = -half + span * 1.6 * i as f32 / 32.0;
             let c = if i == 16 { gc } else { gc2 };
@@ -624,7 +624,7 @@ impl View3D {
         painter.circle_filled(o, 36.0, if dark { Color32::from_black_alpha(90) } else { Color32::from_white_alpha(150) });
         let dir = |v: [f32; 3]| Vec2::new(dot(v, cam.right), -dot(v, cam.up)) * 26.0;
         let mut axes =
-            [([1.0, 0.0, 0.0], Color32::from_rgb(0xEF, 0x44, 0x44), "E"), ([0.0, 1.0, 0.0], Color32::from_rgb(0x22, 0xC5, 0x5E), "↑"), ([0.0, 0.0, -1.0], Color32::from_rgb(0x3B, 0x82, 0xF6), "N")];
+            [([1.0, 0.0, 0.0], Color32::from_rgb(0xA8, 0x62, 0x5C), "E"), ([0.0, 1.0, 0.0], Color32::from_rgb(0x5F, 0x8C, 0x70), "↑"), ([0.0, 0.0, -1.0], Color32::from_rgb(0x4F, 0x76, 0x9C), "N")];
         axes.sort_by(|a, b| dot(a.0, cam.fwd).total_cmp(&dot(b.0, cam.fwd)).reverse());
         for (v, c, txt) in axes {
             let e = o + dir(v);

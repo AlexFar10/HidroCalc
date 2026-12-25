@@ -11,7 +11,10 @@
 - „Pierderi totale rețea” (suma tuturor ramurilor) a devenit pierderea pe traseul critic.
 
 **Interfață**
-- Pașii arată starea lor: completat, de verificat sau necompletat; în ferestre înguste rămân doar cercurile.
+- Bara de pași e mare și centrată, cu numele sub cercuri; arată ce e completat, de verificat sau gol. În ferestre înguste rămâne doar numele pasului curent.
+- Ecranul de start are aceeași bară laterală ca proiectele și arată stadiul fiecărui proiect. Clickul pe logo duce din nou la el.
+- Paginile se rearanjează pe lățimea ferestrei: câmpurile trec pe mai puține coloane, fără derulare laterală.
+- Paletă nouă, „grafit și oțel”: griuri neutre cu un accent stins, și pe desen, grafice și vederea 3D (inclusiv exporturile 3D).
 - Rezumatul verificării stă lângă desen, iar roșul înseamnă doar problemă.
 - Rezultatele sunt pe taburi: Sumar, Rețea, Deviz și variante, Export. Profilul longitudinal urmează traseul critic.
 - Bara laterală din pasul Rețea are secțiuni pliabile.

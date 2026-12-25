@@ -247,7 +247,7 @@ pub fn section_title(ui: &mut Ui, text: &str) {
 /// Eticheta unui câmp; întoarce id-ul ei, pentru a lega câmpul de etichetă (accesibilitate).
 fn field_label(ui: &mut Ui, label: &str, tooltip: Option<&str>, computed: bool) -> egui::Id {
     let p = pal(ui);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let id = ui.label(RichText::new(label).size(13.0).color(p.ink2).strong()).id;
         if computed {
@@ -498,37 +498,59 @@ pub fn fold(ui: &mut Ui, id: &str, title: &str, open: bool, add: impl FnOnce(&mu
     egui::CollapsingHeader::new(text).id_salt(id).default_open(open).show_unindented(ui, add);
 }
 
-/// Un pas în bara de sus: cerc cu starea (număr = necompletat, ✓ = completat, ! = de verificat)
-/// și, dacă e loc, numele. `label` e textul pentru cititoarele de ecran și pentru indiciu.
-pub fn step_tab(ui: &mut Ui, n: usize, name: Option<&str>, label: &str, state: StepState, selected: bool) -> egui::Response {
-    let p = pal(ui);
-    let galley = name.map(|t| ui.painter().layout_no_wrap(t.into(), egui::FontId::proportional(12.5), if selected { p.ink } else { p.ink2 }));
-    let text_w = galley.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(STEP_ICON_W + text_w, 28.0), egui::Sense::click());
-    if selected || resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(6), if selected { p.accent_soft } else { p.panel2 });
-    }
-    let c = egui::pos2(rect.left() + 12.0, rect.center().y);
-    let (fill, line, fg, mark) = match state {
-        StepState::Empty => (Color32::TRANSPARENT, p.field, p.muted, n.to_string()),
-        StepState::Done => (p.accent, p.accent, p.accent_fg, "✓".to_string()),
-        StepState::Warning => (p.warning_soft, p.warning, p.warning, "!".to_string()),
-    };
-    ui.painter().circle(c, 7.0, fill, Stroke::new(1.2, line));
-    ui.painter().text(c, egui::Align2::CENTER_CENTER, mark, egui::FontId::new(10.0, egui::FontFamily::Name("Medium".into())), fg);
-    if let Some(g) = galley {
-        ui.painter().galley(egui::pos2(rect.left() + STEP_ICON_W, rect.center().y - g.size().y / 2.0), g, p.ink2);
-    }
-    describe(&resp, egui::Role::Button, label);
-    resp.on_hover_text(label)
+/// Un pas din bara de sus: cercul cu starea (număr = necompletat, ✓ = completat, ! = de
+/// verificat; plin = pasul curent), numele dedesubt și linia spre pasul următor.
+pub struct StepTab<'a> {
+    pub n: usize,
+    pub name: Option<&'a str>,
+    /// Textul pentru cititoarele de ecran și pentru indiciu.
+    pub label: &'a str,
+    pub state: StepState,
+    pub selected: bool,
+    pub last: bool,
 }
 
-/// Lățimea unui pas fără nume.
-pub const STEP_ICON_W: f32 = 24.0;
+const STEP_R: f32 = 13.0;
 
-/// Lățimea barei de pași cu toate numele afișate.
-pub fn step_tabs_width(ui: &Ui, names: &[&str], spacing: f32) -> f32 {
-    names.iter().map(|t| ui.painter().layout_no_wrap((*t).into(), egui::FontId::proportional(12.5), Color32::WHITE).size().x + STEP_ICON_W + 6.0 + spacing).sum()
+pub fn step_tab(ui: &mut Ui, size: egui::Vec2, s: &StepTab) -> egui::Response {
+    let p = pal(ui);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let c = egui::pos2(rect.center().x, rect.top() + STEP_R + 6.0);
+    let line = Stroke::new(1.0, p.border_strong);
+    let gap = STEP_R + 5.0;
+    if s.n > 1 {
+        ui.painter().line_segment([egui::pos2(rect.left(), c.y), egui::pos2(c.x - gap, c.y)], line);
+    }
+    if !s.last {
+        ui.painter().line_segment([egui::pos2(c.x + gap, c.y), egui::pos2(rect.right(), c.y)], line);
+    }
+    let (tone, soft, mark) = match s.state {
+        StepState::Empty => (p.muted, p.panel, s.n.to_string()),
+        StepState::Done => (p.accent, p.accent_soft, "✓".to_string()),
+        StepState::Warning => (p.warning, p.warning_soft, "!".to_string()),
+    };
+    // Pasul curent: cerc plin, cu numărul lui sau cu semnul de avertizare.
+    let (fill, ring, fg, mark) = if s.selected {
+        let fill = if s.state == StepState::Warning { p.warning } else { p.accent };
+        (fill, fill, p.accent_fg, if s.state == StepState::Warning { mark } else { s.n.to_string() })
+    } else {
+        (if resp.hovered() { p.panel2 } else { soft }, if s.state == StepState::Empty { p.field } else { tone }, tone, mark)
+    };
+    let medium = egui::FontFamily::Name("Medium".into());
+    ui.painter().circle(c, STEP_R, fill, Stroke::new(1.5, ring));
+    ui.painter().text(c, egui::Align2::CENTER_CENTER, mark, egui::FontId::new(13.0, medium.clone()), fg);
+    if let Some(name) = s.name {
+        let (font, color) = if s.selected { (egui::FontId::new(13.0, medium), p.ink) } else { (egui::FontId::proportional(13.0), if resp.hovered() { p.ink } else { p.muted }) };
+        ui.painter().text(egui::pos2(c.x, c.y + STEP_R + 6.0), egui::Align2::CENTER_TOP, name, font, color);
+    }
+    describe(&resp, egui::Role::Button, s.label);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(s.label)
+}
+
+/// Lățimea celui mai lung nume de pas, cu tot cu spațiul dintre nume.
+pub fn step_name_width(ui: &Ui, names: &[&str]) -> f32 {
+    let font = egui::FontId::new(13.0, egui::FontFamily::Name("Medium".into()));
+    names.iter().map(|t| ui.painter().layout_no_wrap((*t).into(), font.clone(), Color32::WHITE).size().x).fold(0.0, f32::max) + 8.0
 }
 
 /// Valoare centrată (etichetă deasupra, număr dedesubt), pentru tablouri de sinteză.
@@ -652,6 +674,64 @@ pub fn danger_button(ui: &mut Ui, text: &str, armed: bool) -> egui::Response {
     let p = pal(ui);
     let (fg, bg) = if armed { (Color32::WHITE, p.danger) } else { (p.ink2, p.panel2) };
     ui.add(egui::Button::new(RichText::new(text).color(fg).size(12.5)).fill(bg).stroke(Stroke::NONE))
+}
+
+/// `n` coloane egale care trec pe mai multe rânduri când una ar fi mai îngustă de `min_w`.
+/// Conținutul primește mereu `n` zone, ca la `Ui::columns`. Înălțimea rândurilor vine din
+/// trecerea anterioară; când se schimbă, cadrul se reface pe loc.
+pub fn cols<R>(ui: &mut Ui, n: usize, min_w: f32, add: impl FnOnce(&mut [Ui]) -> R) -> R {
+    let gap = ui.spacing().item_spacing.x;
+    let avail = ui.available_width();
+    let mut k = (((avail + gap) / (min_w + gap)).floor() as usize).clamp(1, n);
+    if n == 4 && k == 3 {
+        k = 2; // 2 + 2 arată mai ordonat decât 3 + 1
+    }
+    if k == n {
+        return ui.columns(n, add);
+    }
+    let rows = n.div_ceil(k);
+    let col_w = (avail - gap * (k - 1) as f32) / k as f32;
+    let id = ui.next_auto_id().with(("cols", n, k));
+    let old: Vec<f32> = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| vec![56.0; rows]);
+    let top = ui.cursor().min;
+    let row_top = |heights: &[f32], row: usize| heights[..row].iter().map(|h| h + gap).sum::<f32>();
+    let mut zones: Vec<Ui> = (0..n)
+        .map(|i| {
+            let min = top + egui::vec2((i % k) as f32 * (col_w + gap), row_top(&old, i / k));
+            let rect = egui::Rect::from_min_size(min, egui::vec2(col_w, f32::INFINITY));
+            let mut zone = ui.new_child(egui::UiBuilder::new().id_salt(("zone", i)).max_rect(rect).layout(Layout::top_down_justified(Align::LEFT)));
+            zone.set_width(col_w);
+            zone
+        })
+        .collect();
+    let out = add(&mut zones);
+    let new: Vec<f32> = zones.chunks(k).map(|row| row.iter().map(|z| z.min_rect().height()).fold(0.0, f32::max)).collect();
+    let height = row_top(&new, rows) - gap;
+    if new.iter().zip(&old).any(|(a, b)| (a - b).abs() > 0.5) {
+        ui.data_mut(|d| d.insert_temp(id, new));
+        ui.ctx().request_discard("înălțimea rândurilor");
+    }
+    ui.allocate_rect(egui::Rect::from_min_size(top, egui::vec2(avail, height)), egui::Sense::hover());
+    out
+}
+
+/// O coloană îngustă (care editează `state`) lângă conținutul principal (care îl citește); în
+/// ferestre mici, deasupra lui.
+pub fn split<S>(ui: &mut Ui, side_w: f32, state: &mut S, side: impl FnOnce(&mut Ui, &mut S), main: impl FnOnce(&mut Ui, &S)) {
+    if ui.available_width() < side_w + 480.0 {
+        card(ui, |ui| side(ui, state));
+        ui.add_space(12.0);
+        main(ui, state);
+        return;
+    }
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(side_w);
+            card(ui, |ui| side(ui, state));
+        });
+        ui.add_space(12.0);
+        ui.vertical(|ui| main(ui, state));
+    });
 }
 
 /// Conținut centrat cu lățime maximă (echivalentul `max-w-* mx-auto`). Lățimea e „fluidă”:

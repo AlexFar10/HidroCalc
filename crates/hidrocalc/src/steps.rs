@@ -48,17 +48,17 @@ fn step1(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
         w::card(ui, |ui| {
             w::text_field(ui, t.t("step1.projectName"), &mut g.name, t.t("step1.phName"));
             ui.add_space(6.0);
-            ui.columns(2, |c| {
+            w::cols(ui, 2, 240.0, |c| {
                 w::text_field(&mut c[0], t.t("step1.locality"), &mut g.locality, t.t("step1.phLocality"));
                 w::text_field(&mut c[1], t.t("step1.county"), &mut g.county, t.t("step1.phCounty"));
             });
             ui.add_space(6.0);
-            ui.columns(2, |c| {
+            w::cols(ui, 2, 240.0, |c| {
                 w::text_field(&mut c[0], t.t("step1.beneficiary"), &mut g.beneficiary, t.t("step1.phBeneficiary"));
                 w::text_field(&mut c[1], t.t("step1.designer"), &mut g.designer, t.t("step1.phDesigner"));
             });
             ui.add_space(6.0);
-            ui.columns(2, |c| {
+            w::cols(ui, 2, 240.0, |c| {
                 w::text_field(&mut c[0], t.t("step1.date"), &mut g.date, t.t("step1.phDate"));
                 let sources = opts(
                     t,
@@ -80,7 +80,7 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
         let c = &mut p.consumers;
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step2.sectionA"));
-            ui.columns(4, |col| {
+            w::cols(ui, 4, 230.0, |col| {
                 w::num_field(&mut col[0], t.t("step2.inhabitants"), &mut c.inhabitants, None, None);
                 w::num_field_signed(
                     &mut col[1],
@@ -106,7 +106,7 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
                 );
             });
             ui.add_space(6.0);
-            ui.columns(4, |col| {
+            w::cols(ui, 4, 230.0, |col| {
                 w::num_field(
                     &mut col[0],
                     t.t("step2.qGospPerCapita"),
@@ -213,13 +213,6 @@ fn num_cell(ui: &mut Ui, id: egui::Id, v: &mut f64, width: f32) {
 
 // ─── Pasul 3 ────────────────────────────────────────────────────────────────
 
-fn constants_column(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
-    ui.vertical(|ui| {
-        ui.set_width(width);
-        w::card(ui, add);
-    });
-}
-
 fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
     let pl = pal(ui);
     w::centered(ui, 1080.0, |ui| {
@@ -228,20 +221,24 @@ fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         let qg = p.consumers.q_gosp_per_capita;
         let k = &mut p.water_need_constants;
         let wn = &r.water_need;
-        ui.horizontal_top(|ui| {
-            constants_column(ui, 230.0, |ui| {
+        w::split(
+            ui,
+            230.0,
+            k,
+            |ui, k| {
                 w::section_title(ui, &format!("{} NP 133", t.t("common.constants")));
-                w::num_field(ui, t.t("step3.korGosp"), &mut k.kor_gosp, None, Some(t.tip("Coeficient de variație orară (K_o) pentru consumul gospodăresc. Sursă: NP 133.")));
-                w::num_field(ui, t.t("step3.korPublicMed"), &mut k.kor_public_med, None, Some(t.tip("Coeficient de variație orară mediu (K_o) pentru consumul public. Sursă: NP 133.")));
-                w::num_field(ui, t.t("step3.kziGosp"), &mut k.kzi_gosp, None, Some(t.tip("Coeficient de variație zilnică (K_zi) pentru consumul gospodăresc. Sursă: NP 133.")));
-                w::num_field(ui, t.t("step3.kziPublic"), &mut k.kzi_public, None, Some(t.tip("Coeficient de variație zilnică (K_zi) pentru consumul public. Sursă: NP 133.")));
-            });
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
+                w::cols(ui, 4, 190.0, |c| {
+                    w::num_field(&mut c[0], t.t("step3.korGosp"), &mut k.kor_gosp, None, Some(t.tip("Coeficient de variație orară (K_o) pentru consumul gospodăresc. Sursă: NP 133.")));
+                    w::num_field(&mut c[1], t.t("step3.korPublicMed"), &mut k.kor_public_med, None, Some(t.tip("Coeficient de variație orară mediu (K_o) pentru consumul public. Sursă: NP 133.")));
+                    w::num_field(&mut c[2], t.t("step3.kziGosp"), &mut k.kzi_gosp, None, Some(t.tip("Coeficient de variație zilnică (K_zi) pentru consumul gospodăresc. Sursă: NP 133.")));
+                    w::num_field(&mut c[3], t.t("step3.kziPublic"), &mut k.kzi_public, None, Some(t.tip("Coeficient de variație zilnică (K_zi) pentru consumul public. Sursă: NP 133.")));
+                });
+            },
+            |ui, k| {
                 let block = |ui: &mut Ui, title: &str, cards: [(&str, &str, f64); 3], unit: &str, lines: Vec<String>| {
                     w::card(ui, |ui| {
                         ui.label(RichText::new(title.to_uppercase()).size(12.0).color(pl.muted).strong());
-                        ui.columns(3, |c| {
+                        w::cols(ui, 3, 150.0, |c| {
                             for (i, (label, symbol, v)) in cards.iter().enumerate() {
                                 w::result_card(&mut c[i], label, symbol, *v, unit, i == 2, CardSize::Normal);
                             }
@@ -284,8 +281,8 @@ fn step3(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                         format!("Q_n_or_max = {} + {} = {} m³/h", w::fmt(wn.q_n_or_max_gosp, 3), w::fmt(wn.q_n_or_max_pub, 3), w::fmt(wn.q_n_or_max, 3)),
                     ],
                 );
-            });
-        });
+            },
+        );
     })
 }
 
@@ -301,16 +298,20 @@ fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             w::alert(ui, t.t("step4.ksWarning"), false);
             ui.add_space(8.0);
         }
-        ui.horizontal_top(|ui| {
-            constants_column(ui, 240.0, |ui| {
+        w::split(
+            ui,
+            240.0,
+            k,
+            |ui, k| {
                 w::section_title(ui, t.t("step4.coefficients"));
-                w::num_field(ui, t.t("step4.kp"), &mut k.kp, None, Some(t.tip("Coeficient de pierderi tehnice în rețeaua de distribuție (K_p). Sursă: NP 133.")));
-                w::num_field(ui, t.t("step4.kss"), &mut k.kss, None, Some(t.tip("Coeficient de siguranță privind acoperirea necesarului la sursă (K_ss). Sursă: NP 133.")));
-                w::num_field(ui, t.t("step4.ksr"), &mut k.ksr, None, Some(t.tip("Coeficient de siguranță privind rezerva/funcționarea rezervorului (K_sr). Sursă: NP 133.")));
-                w::computed_field(ui, "Ks = (Kss + Ksr) − 1", &w::fmt(wd.ks, 4), None, Some(t.tip("Coeficient de siguranță global, calculat: Ks = (Kss + Ksr) − 1. Sursă: NP 133.")), false);
-            });
-            ui.add_space(12.0);
-            ui.vertical(|ui| {
+                w::cols(ui, 4, 190.0, |c| {
+                    w::num_field(&mut c[0], t.t("step4.kp"), &mut k.kp, None, Some(t.tip("Coeficient de pierderi tehnice în rețeaua de distribuție (K_p). Sursă: NP 133.")));
+                    w::num_field(&mut c[1], t.t("step4.kss"), &mut k.kss, None, Some(t.tip("Coeficient de siguranță privind acoperirea necesarului la sursă (K_ss). Sursă: NP 133.")));
+                    w::num_field(&mut c[2], t.t("step4.ksr"), &mut k.ksr, None, Some(t.tip("Coeficient de siguranță privind rezerva/funcționarea rezervorului (K_sr). Sursă: NP 133.")));
+                    w::computed_field(&mut c[3], "Ks = (Kss + Ksr) − 1", &w::fmt(wd.ks, 4), None, Some(t.tip("Coeficient de siguranță global, calculat: Ks = (Kss + Ksr) − 1. Sursă: NP 133.")), false);
+                });
+            },
+            |ui, k| {
                 w::card(ui, |ui| {
                     w::result_card(ui, t.t("step4.maxHourly"), "Q_s_or_max", wd.q_s_or_max_ls, "l/s", true, CardSize::Large);
                     ui.add_space(10.0);
@@ -319,7 +320,7 @@ fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                         (t.t("step4.maxDaily"), wd.q_s_zi_max, "m³/zi", wn.q_n_zi_max, "Q_s_zi_max"),
                         (t.t("step4.maxHourly"), wd.q_s_or_max, "m³/h", wn.q_n_or_max, "Q_s_or_max"),
                     ];
-                    ui.columns(3, |c| {
+                    w::cols(ui, 3, 150.0, |c| {
                         for (i, (label, v, unit, _, symbol)) in items.iter().enumerate() {
                             w::result_card(&mut c[i], label, symbol, *v, unit, false, CardSize::Normal);
                         }
@@ -334,8 +335,8 @@ fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                     }
                     w::formula(ui, &lines);
                 });
-            });
-        });
+            },
+        );
     })
 }
 
@@ -346,7 +347,7 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         w::step_header(ui, t.t("step5.title"), t.t("step5.subtitle"));
         let h = &mut p.hydrants;
         let hr = &r.hydrants;
-        ui.columns(2, |c| {
+        w::cols(ui, 2, 240.0, |c| {
             w::result_card(&mut c[0], t.t("step5.vRI"), "", hr.v_ri, "m³", true, CardSize::Large);
             w::result_card(&mut c[1], t.t("step5.qRI"), "", hr.q_ri, "m³/zi", true, CardSize::Large);
         });
@@ -377,7 +378,7 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         };
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step5.exterior"));
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 nf(
                     &mut c[0],
                     t.t("step5.debitHydrant").to_string(),
@@ -401,7 +402,7 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 );
             });
             ui.add_space(8.0);
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 nf(&mut c[0], t.t("step5.coeffA").to_string(), &mut h.coeff_a, None, Some(t.tip("Coeficient funcție de regimul de presiune al rețelei de distribuție. Sursă: NP 133.")));
                 nf(&mut c[1], t.t("step5.timpRefacere").to_string(), &mut h.timp_refacere, Some("ore"), Some(t.tip("Timpul de refacere a rezervei intangibile de incendiu. Sursă: NP 133.")));
                 nf(
@@ -413,20 +414,20 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 );
             });
             ui.add_space(8.0);
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 nf(&mut c[0], t.t("step5.numHydrants").to_string(), &mut h.num_hydrants, None, Some(t.tip("Numărul de hidranți exteriori (informativ, pentru documentație). Sursă: P 118/2-2013.")));
             });
         });
         ui.add_space(12.0);
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step5.interior"));
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 nf(&mut c[0], t.t("step5.debitHydrantInt").to_string(), &mut h.debit_hydrant_int, Some("l/s"), None);
                 nf(&mut c[1], t.t("step5.operatingTimeInt").to_string(), &mut h.operating_time_int, Some("ore"), None);
                 nf(&mut c[2], t.t("step5.simultaneousFiresInt").to_string(), &mut h.simultaneous_fires_int, None, None);
             });
             ui.add_space(8.0);
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 nf(
                     &mut c[0],
                     t.t("step5.minPressureInt").to_string(),
@@ -508,7 +509,7 @@ fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             ),
         ];
         for pair in rows.chunks(2) {
-            ui.columns(2, |c| {
+            w::cols(ui, 2, 240.0, |c| {
                 for (i, (_b, _col, title, subtitle, qlabel, qv, unit, lines)) in pair.iter().enumerate() {
                     w::card(&mut c[i], |ui| {
                         w::centered_result(ui, &format!("{title} · {subtitle}"), &w::fmt(*qv, 2), &format!("{unit}  ·  {qlabel}"), lines);
@@ -534,7 +535,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.cotesGeometrie"));
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 w::num_field_signed(
                     &mut c[0],
                     t.t("step7.cotaTopo"),
@@ -552,10 +553,10 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 w::num_field(&mut c[2], t.t("step7.iMed"), &mut rz.i_med, None, Some(t.tip("Panta hidraulică medie a rețelei de distribuție. Sursă: NP 133.")));
             });
             ui.add_space(8.0);
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 w::num_field(&mut c[0], t.t("step7.lTotala"), &mut rz.l, Some("m"), Some(t.tip("Lungimea totală a rețelei de distribuție (poate fi importată din schemă). Date de proiect.")));
                 if total_len > 0.0 {
-                    c[0].horizontal(|ui| {
+                    c[0].horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("{} {} m", t.t("step7.fromSections"), w::fmt(total_len, 1))).size(12.0).color(pl.muted));
                         if rz.l != total_len && ui.link(t.t("step7.importBtn")).clicked() {
                             rz.l = (total_len * 10.0).round() / 10.0;
@@ -592,13 +593,13 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             let material = opts(t, "step7.materialOptions", &[("oțel", "otel"), ("beton armat", "betonArmat"), ("polietilenă", "polietilena")]);
             let forma = opts(t, "step7.formaOptions", &[("cilindric", "cilindric"), ("paralelipipedic", "paralelipipedic")]);
             let pozitie = opts(t, "step7.pozitieOptions", &[("de capăt", "deCapat"), ("de trecere", "deTrecere"), ("contra-rezervor", "contraRezervot")]);
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 w::combo(&mut c[0], t.t("step7.amplasare"), &mut rz.amplasare, &amplasare);
                 w::combo(&mut c[1], t.t("step7.material"), &mut rz.material, &material);
                 w::combo(&mut c[2], t.t("step7.forma"), &mut rz.forma, &forma);
             });
             ui.add_space(4.0);
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 w::combo(&mut c[0], t.t("step7.pozitie"), &mut rz.pozitie, &pozitie);
                 if w::num_field(&mut c[1], t.t("step7.numCuves"), &mut rz.num_cuves, None, None) && rz.num_cuves < 1.0 {
                     rz.num_cuves = 1.0;
@@ -625,7 +626,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                     fields.push((t.t("step7.dimPlatformaBetonatal").to_string(), &mut rz.dim_platforma_betonata_latime, "mm"));
                 }
                 for chunk in fields.chunks_mut(3) {
-                    ui.columns(3, |c| {
+                    w::cols(ui, 3, 230.0, |c| {
                         for (i, (label, v, unit)) in chunk.iter_mut().enumerate() {
                             w::num_field(&mut c[i], label, v, Some(unit), None);
                         }
@@ -639,7 +640,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumCompensare"));
             ui.label(RichText::new("V_comp = c × Q_s_zi_max [m³]").monospace().size(12.0).color(pl.muted));
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 w::num_field(
                     &mut c[0],
                     t.t("step7.cCoef"),
@@ -664,13 +665,13 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumAvarie"));
             ui.label(RichText::new("V_av = Q_min × (T_av – T_i) – Q_a × T_av [m³]").monospace().size(12.0).color(pl.muted));
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 w::num_field(&mut c[0], t.t("step7.coefDebitMin"), &mut rz.coef_debit_min, None, None);
                 w::num_field(&mut c[1], t.t("step7.tAv"), &mut rz.t_av, Some("h"), None);
                 w::num_field(&mut c[2], t.t("step7.ti"), &mut rz.ti, Some("h"), None);
             });
             ui.add_space(8.0);
-            ui.columns(3, |c| {
+            w::cols(ui, 3, 230.0, |c| {
                 w::num_field(&mut c[0], t.t("step7.qa"), &mut rz.qa, Some("m³/h"), None);
                 w::computed_field(
                     &mut c[1],
@@ -702,12 +703,12 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumTotal"));
             ui.label(RichText::new("V_rez = V_compensare + V_rezervă_incendiu + V_avarie").monospace().size(12.0).color(pl.muted));
-            ui.columns(2, |c| {
+            w::cols(ui, 2, 240.0, |c| {
                 w::result_card(&mut c[0], t.t("step7.vCompCard"), "", rr.v_compensation, "m³", false, CardSize::Normal);
                 w::result_card(&mut c[1], t.t("step7.vIncCard"), "", rr.v_fire_reserve, "m³", false, CardSize::Normal);
             });
             ui.add_space(6.0);
-            ui.columns(2, |c| {
+            w::cols(ui, 2, 240.0, |c| {
                 w::result_card(&mut c[0], t.t("step7.vAvCard"), "", rr.v_emergency.max(0.0), "m³", false, CardSize::Normal);
                 w::result_card(&mut c[1], t.t("step7.vTotalCard"), "", rr.v_total, "m³", true, CardSize::Large);
             });

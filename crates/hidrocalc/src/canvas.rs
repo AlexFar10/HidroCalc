@@ -59,20 +59,20 @@ impl Colors {
     fn new(dark: bool) -> Self {
         let c = |light: u32, dark_c: u32| rgb(if dark { dark_c } else { light });
         Self {
-            bg: c(0xFAFBFD, 0x10161D),
-            tronson: c(0x1A1A1A, 0xD9DEE6),
-            red: c(0xDC2626, 0xF08A85),
-            rezervor: c(0x0369A1, 0x7CC4E8),
-            hidrant: c(0x7C3AED, 0xB79CF5),
-            camin_g: c(0x1D4ED8, 0x6EA0E8),
-            camin_a: c(0x3B82F6, 0x8DB6F0),
-            selected: c(0xF59E0B, 0xF2B84B),
-            grid: c(0xE5E9F0, 0x232C38),
-            snap: c(0x3B82F6, 0x6EA0E8),
-            sub_fill: c(0xF0FDFA, 0x132629),
-            sub_brd: c(0x0D9488, 0x3FB5A8),
-            sub_text: c(0x0F766E, 0x5CCFC2),
-            q: c(0x2563EB, 0x7FB0F0),
+            bg: c(0xFBFBFA, 0x1A1C1E),
+            tronson: c(0x1A1A1A, 0xD9DCDF),
+            red: c(0xB93A32, 0xDB8A82),
+            rezervor: c(0x2F6480, 0x86AEC2),
+            hidrant: c(0x6B5B8C, 0xA99BC0),
+            camin_g: c(0x3F5F86, 0x8AA3C0),
+            camin_a: c(0x5F82A6, 0x9DB5CC),
+            selected: c(0xB7791F, 0xD0A557),
+            grid: c(0xE4E6E8, 0x2A2E32),
+            snap: c(0x4A7396, 0x8AAAC4),
+            sub_fill: c(0xF1F4F3, 0x1E2726),
+            sub_brd: c(0x4F7F79, 0x7BA39D),
+            sub_text: c(0x3F6B65, 0x9ABBB6),
+            q: c(0x3C618A, 0x93AEC9),
         }
     }
 }
@@ -1401,7 +1401,7 @@ impl CanvasUi {
         // Previzualizarea tronsonului în desenare
         if let Drag::Draw { start, end } = &self.drag {
             let preview = SchemaElement { kind: SchemaKind::Tronson, x: start.x as f64, y: start.y as f64, x2: Some(end.x as f64), y2: Some(end.y as f64), ..Default::default() };
-            draw_tronson(&painter, cl, &preview, sp, sc, vs, z, mpp, rgb(0x94A3B8), false, None, Vec2::ZERO);
+            draw_tronson(&painter, cl, &preview, sp, sc, vs, z, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
             let len = start.distance(*end) as f64 * mpp;
             painter.text(sp(*end) + Vec2::new(10.0, -10.0), Align2::LEFT_BOTTOM, format_dist(len), FontId::proportional(12.0), cl.snap);
         }
@@ -1414,7 +1414,7 @@ impl CanvasUi {
                 let mut preview = SchemaElement { kind: SchemaKind::Tronson, x: first.x as f64, y: first.y as f64, x2: Some(end.x as f64), y2: Some(end.y as f64), ..Default::default() };
                 let bends: Vec<(f64, f64)> = self.poly_pts[1..].iter().map(|q| (q.x as f64, q.y as f64)).collect();
                 preview.set_bends(&bends);
-                draw_tronson(&painter, cl, &preview, sp, sc, vs, z, mpp, rgb(0x94A3B8), false, None, Vec2::ZERO);
+                draw_tronson(&painter, cl, &preview, sp, sc, vs, z, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
                 for q in &self.poly_pts {
                     painter.circle_filled(sp(*q), 4.0, cl.snap);
                 }
@@ -1487,9 +1487,9 @@ impl CanvasUi {
                 }
             }
             let txt = format!("x {}   y {}", format_dist(wp.x as f64 * mpp), format_dist(wp.y as f64 * mpp));
-            painter.text(rect.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, txt, FontId::monospace(11.0), rgb(0x64748B));
+            painter.text(rect.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, txt, FontId::monospace(11.0), rgb(0x7A8087));
         }
-        painter.text(rect.right_bottom() + Vec2::new(-10.0, -8.0), Align2::RIGHT_BOTTOM, format!("1:{}", scale_ratio(p)), FontId::monospace(11.0), rgb(0x64748B));
+        painter.text(rect.right_bottom() + Vec2::new(-10.0, -8.0), Align2::RIGHT_BOTTOM, format!("1:{}", scale_ratio(p)), FontId::monospace(11.0), rgb(0x7A8087));
     }
 
     fn properties(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {

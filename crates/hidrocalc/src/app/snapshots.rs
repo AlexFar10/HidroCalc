@@ -770,3 +770,103 @@ fn results_tabs_narrow_bar_and_empty_project() {
     assert_eq!(h.state().project.as_ref().unwrap().current_step, 2);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Nicio pagină nu iese din fereastră, de la lățimea minimă în sus, în ambele limbi.
+#[test]
+fn pages_fit_the_window_at_every_width() {
+    let dir = std::env::temp_dir().join(format!("hidrocalc-fit-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bad = Vec::new();
+    for lang in [Lang::Ro, Lang::En] {
+        let db = dir.join(format!("{lang:?}.db"));
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(960.0, 640.0)).build_eframe(|cc| HidroApp::with_db(cc, Settings { lang, ..Default::default() }, Db::open(&db)));
+        sample(h.state_mut());
+        for width in [740.0, 800.0, 960.0, 1010.0, 1100.0, 1200.0, 1360.0] {
+            h.set_size(egui::vec2(width, 700.0));
+            for step in 1..=9 {
+                h.state_mut().project.as_mut().unwrap().current_step = step;
+                let tabs = if step == 9 {
+                    vec![network_ui::ResultsTab::Summary, network_ui::ResultsTab::Network, network_ui::ResultsTab::Cost, network_ui::ResultsTab::Export]
+                } else {
+                    vec![Default::default()]
+                };
+                for tab in tabs {
+                    h.state_mut().net_ui.results_tab = tab;
+                    h.state_mut().net_ui.selected = (step == 8).then(|| "s3".to_string());
+                    h.run_steps(4);
+                    let over = h.state().page_overflow;
+                    if over > 0.5 {
+                        bad.push(format!("{lang:?} {width} px, pasul {step} {tab:?}: +{over:.0} px"));
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Randarea pașilor la dimensiuni mici de fereastră (verificare vizuală).
+#[test]
+fn small_window_snapshots() {
+    let dir = std::env::temp_dir().join(format!("hidrocalc-small-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1000.0, 640.0))
+        .wgpu()
+        .build_eframe(|cc| HidroApp::with_db(cc, Settings { dark: true, ..Default::default() }, Db::open(&dir.join("s.db"))));
+    sample(h.state_mut());
+    for step in [2, 3, 7, 8] {
+        h.state_mut().project.as_mut().unwrap().current_step = step;
+        h.run_steps(4);
+        h.render().unwrap().save(out.join(format!("small-step{step}.png"))).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Ecranul de start: stadiul proiectelor, deschidere, ștergere cu confirmare, întoarcere prin logo.
+#[test]
+fn home_lists_projects_with_their_progress() {
+    use egui_kittest::kittest::Queryable;
+    let dir = std::env::temp_dir().join(format!("hidrocalc-home-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-snapshots");
+    std::fs::create_dir_all(&out).unwrap();
+    let button = egui::accesskit::Role::Button;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1360.0, 880.0))
+        .wgpu()
+        .build_eframe(|cc| HidroApp::with_db(cc, Settings { dark: true, ..Default::default() }, Db::open(&dir.join("h.db"))));
+    let app = h.state_mut();
+    app.create_project();
+    app.project.as_mut().unwrap().general.name = "Sat nou".into();
+    assert!(app.flush());
+    sample(app);
+    h.run_steps(3);
+    assert!(h.state_mut().flush());
+    // Click pe logo: înapoi la ecranul de start.
+    h.get_by_role_and_label(button, "Acasă").click();
+    h.run_steps(4);
+    assert!(h.state().project.is_none(), "logo-ul duce la ecranul de start");
+    assert!(h.query_by_label("De verificat: Rezervor, Rețea").is_some());
+    assert!(h.query_by_label("Lipsește: Consumatori, Rezervor, Rețea").is_some());
+    h.render().unwrap().save(out.join("home-progress.png")).unwrap();
+    h.set_size(egui::vec2(800.0, 640.0));
+    h.run_steps(4);
+    h.render().unwrap().save(out.join("home-progress-small.png")).unwrap();
+    h.set_size(egui::vec2(1360.0, 880.0));
+    h.run_steps(4);
+    // Ștergerea cere confirmare și nu deschide proiectul.
+    h.get_all_by_role_and_label(button, "Șterge").last().unwrap().click();
+    h.run_steps(3);
+    assert_eq!((h.state().projects.len(), h.state().project.is_none()), (2, true));
+    h.get_by_role_and_label(button, "Confirmă ștergerea").click();
+    h.run_steps(3);
+    assert_eq!((h.state().projects.len(), h.state().project.is_none()), (1, true));
+    h.get_by_role_and_label(button, "Deschide Alimentare cu apă sat Ștefănești").click();
+    h.run_steps(3);
+    assert!(h.state().project.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
