@@ -313,12 +313,11 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
             egui::Grid::new(("net_grid", editable)).striped(true).spacing([8.0, 4.0]).min_row_height(row_h).show(ui, |ui| {
                 cols[2..].iter().for_each(|c| title(ui, *c));
                 ui.end_row();
-                for i in 0..n {
+                for (i, s) in p.network_sections.iter_mut().enumerate() {
                     if starts_group(i) {
                         ui.label("");
                         ui.end_row();
                     }
-                    let s = &mut p.network_sections[i];
                     let id = egui::Id::unique(("sec", &s.id));
                     if editable {
                         override_cell(ui, id.with("qi"), &mut s.q_i_override, s.q_i, 3);
