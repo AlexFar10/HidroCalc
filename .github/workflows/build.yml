@@ -42,12 +42,15 @@ jobs:
       - run: cargo clippy -p hidro-core --all-targets -- -D warnings
       - run: cargo test -p hidro-core
 
-  # Testele aplicației (interfață, bază de date) randează cu GPU, deci rulează pe macOS.
+  # Testele aplicației (interfață, bază de date) randează prin Vulkan; pe Linux, driverul
+  # Mesa (lavapipe) randează pe procesor, deci nu e nevoie de placă video sau de macOS.
   test-app:
     name: Teste aplicație
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Driver Vulkan pe procesor
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
