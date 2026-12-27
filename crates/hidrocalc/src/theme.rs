@@ -23,10 +23,6 @@ pub struct Palette {
     pub danger_soft: Color32,
     pub warning: Color32,
     pub warning_soft: Color32,
-    pub teal: Color32,
-    pub cat_capture: Color32,
-    pub cat_treat: Color32,
-    pub cat_rezervor: Color32,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -51,10 +47,6 @@ pub const LIGHT: Palette = Palette {
     danger_soft: hex(0xEEDDDA),
     warning: hex(0x765A22),
     warning_soft: hex(0xEFE7D6),
-    teal: hex(0x3E5C76),
-    cat_capture: hex(0x535A61),
-    cat_treat: hex(0x535A61),
-    cat_rezervor: hex(0x535A61),
 };
 
 pub const DARK: Palette = Palette {
@@ -75,10 +67,6 @@ pub const DARK: Palette = Palette {
     danger_soft: hex(0x332726),
     warning: hex(0xC4AA78),
     warning_soft: hex(0x2F2A20),
-    teal: hex(0x8FA9BF),
-    cat_capture: hex(0x9EA5AC),
-    cat_treat: hex(0x9EA5AC),
-    cat_rezervor: hex(0x9EA5AC),
 };
 
 /// Varianta cu contrast ridicat (WCAG AAA ≥ 7:1 pentru text).
@@ -100,10 +88,6 @@ pub const LIGHT_HC: Palette = Palette {
     danger_soft: hex(0xF7D9D8),
     warning: hex(0x6B4A00),
     warning_soft: hex(0xF6E8C4),
-    teal: hex(0x1F3F5B),
-    cat_capture: hex(0x33383D),
-    cat_treat: hex(0x33383D),
-    cat_rezervor: hex(0x33383D),
 };
 
 pub const DARK_HC: Palette = Palette {
@@ -124,10 +108,6 @@ pub const DARK_HC: Palette = Palette {
     danger_soft: hex(0x3A1210),
     warning: hex(0xFFD27A),
     warning_soft: hex(0x3A2A08),
-    teal: hex(0xBCD0E2),
-    cat_capture: hex(0xCDD2D7),
-    cat_treat: hex(0xCDD2D7),
-    cat_rezervor: hex(0xCDD2D7),
 };
 
 static HIGH_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

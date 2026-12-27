@@ -50,8 +50,6 @@ pub struct NetworkUi {
     pub export_sel: std::collections::BTreeSet<ExportId>,
     /// Export cerut din panou (unul sau mai multe); îl execută aplicația.
     pub export_req: Option<Vec<ExportId>>,
-    /// Cerere de salvare imediată a proiectului.
-    pub save_now: bool,
     /// Un export rulează (butoanele se blochează).
     pub export_busy: bool,
     /// Numele variantei de salvat (pasul 9).
@@ -248,22 +246,25 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
         ("colLambda", true),
         ("colRegim", true),
     ];
-    egui::ScrollArea::horizontal().id_salt(("net_table", editable)).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).auto_shrink([false, true]).show(ui, |ui| {
-        egui::Grid::new(("net_grid", editable)).striped(true).spacing([8.0, 4.0]).show(ui, |ui| {
+    let n = p.network_sections.len();
+    let groups: Vec<String> = p.network_sections.iter().map(|s| s.group.clone().unwrap_or_default()).collect();
+    let starts_group = |i: usize| if i == 0 { !groups[0].is_empty() } else { groups[i] != groups[i - 1] };
+    // Aceeași înălțime în ambele grile, altfel rândurile fixe nu se mai aliniază cu restul.
+    let row_h = ui.spacing().interact_size.y;
+    let title = |ui: &mut Ui, (k, tip): (&str, bool)| {
+        let tip = tip.then(|| t.t(&format!("step8.{k}Tip"))).filter(|s| !s.starts_with("step8."));
+        header(ui, t.t(&format!("step8.{k}")), tip);
+    };
+    // Numărul și numele tronsonului stau pe loc; restul coloanelor se derulează.
+    ui.horizontal_top(|ui| {
+        egui::Grid::new(("net_grid_fixed", editable)).striped(true).spacing([8.0, 4.0]).min_row_height(row_h).show(ui, |ui| {
             if editable {
                 ui.label("");
             }
-            for (k, tip) in cols {
-                let tip = tip.then(|| t.t(&format!("step8.{k}Tip"))).filter(|s| !s.starts_with("step8."));
-                header(ui, t.t(&format!("step8.{k}")), tip);
-            }
+            cols[..2].iter().for_each(|c| title(ui, *c));
             ui.end_row();
-
-            let n = p.network_sections.len();
-            let groups: Vec<String> = p.network_sections.iter().map(|s| s.group.clone().unwrap_or_default()).collect();
             for i in 0..n {
-                let show_group = if i == 0 { !groups[0].is_empty() } else { groups[i] != groups[i - 1] };
-                if show_group {
+                if starts_group(i) {
                     if editable {
                         ui.label("");
                     }
@@ -273,7 +274,6 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
                     ui.end_row();
                 }
                 let s = &mut p.network_sections[i];
-                let id = egui::Id::unique(("sec", &s.id));
                 let is_sel = selected.as_deref() == Some(s.id.as_str());
                 if editable {
                     ui.horizontal(|ui| {
@@ -303,42 +303,60 @@ fn results_table(ui: &mut Ui, t: &I18n, p: &mut ProjectData, st: Option<&mut Net
                     if r.gained_focus() {
                         selected = Some(s.id.clone());
                     }
-                    override_cell(ui, id.with("qi"), &mut s.q_i_override, s.q_i, 3);
-                    override_cell(ui, id.with("qf"), &mut s.q_f_override, s.q_f, 3);
-                    override_cell(ui, id.with("qie"), &mut s.q_ie_override, s.q_ie, 3);
-                    override_cell(ui, id.with("qc"), &mut s.q_c_override, s.q_c, 3);
-                    let before = s.length;
-                    ui.allocate_ui_with_layout(egui::vec2(74.0, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        w::num_input(ui, id.with("l"), &mut s.length);
-                    });
-                    if s.length != before {
-                        length_changes.push((s.schema_id.clone(), s.name.clone(), s.length));
-                    }
-                    override_cell(ui, id.with("dp"), &mut s.d_calc_override, s.d_calc, 2);
-                    override_cell(ui, id.with("di"), &mut s.d_std_int_override, s.d_std_int, 1);
                 } else {
                     ui.label(RichText::new(&s.name).strong());
-                    for (v, d) in [(s.q_i, 3), (s.q_f, 3)] {
-                        ui.label(RichText::new(fmt(v, d)).monospace().color(pl.muted));
-                    }
-                    ui.label(RichText::new(if s.q_ie > 0.0 { fmt(s.q_ie, 3) } else { "-".into() }).monospace().color(pl.muted));
-                    ui.label(RichText::new(fmt(s.q_c, 3)).monospace().color(pl.ink));
-                    for (v, d) in [(s.length, 1), (s.d_calc, 2), (s.d_std_int, 1)] {
-                        ui.label(RichText::new(fmt(v, d)).monospace().color(pl.muted));
-                    }
-                }
-                let v_warn = velocity_out_of_range(s.v_real);
-                ui.label(RichText::new(fmt(s.d_std_ext, 1)).monospace().color(pl.muted));
-                ui.label(RichText::new(fmt(s.v_real, 3)).monospace().color(if v_warn { pl.warning } else { pl.muted }));
-                ui.label(RichText::new(fmt(s.re, 0)).monospace().color(pl.muted));
-                ui.label(RichText::new(if s.d_over_k > 0.0 { fmt(s.d_over_k, 0) } else { "-".into() }).monospace().color(pl.muted));
-                ui.label(RichText::new(fmt(s.lambda, 4)).monospace().color(pl.muted));
-                ui.label(RichText::new(regime(t, &s.regime)).color(if s.is_oversized() { pl.danger } else { pl.muted }));
-                if editable && w::confirm_delete(ui, id.with("del"), t.t("common.delete"), t.t("home.deleteConfirm")) {
-                    remove = Some(i);
                 }
                 ui.end_row();
             }
+        });
+        egui::ScrollArea::horizontal().id_salt(("net_table", editable)).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).auto_shrink([false, true]).show(ui, |ui| {
+            egui::Grid::new(("net_grid", editable)).striped(true).spacing([8.0, 4.0]).min_row_height(row_h).show(ui, |ui| {
+                cols[2..].iter().for_each(|c| title(ui, *c));
+                ui.end_row();
+                for i in 0..n {
+                    if starts_group(i) {
+                        ui.label("");
+                        ui.end_row();
+                    }
+                    let s = &mut p.network_sections[i];
+                    let id = egui::Id::unique(("sec", &s.id));
+                    if editable {
+                        override_cell(ui, id.with("qi"), &mut s.q_i_override, s.q_i, 3);
+                        override_cell(ui, id.with("qf"), &mut s.q_f_override, s.q_f, 3);
+                        override_cell(ui, id.with("qie"), &mut s.q_ie_override, s.q_ie, 3);
+                        override_cell(ui, id.with("qc"), &mut s.q_c_override, s.q_c, 3);
+                        let before = s.length;
+                        ui.allocate_ui_with_layout(egui::vec2(74.0, ui.spacing().interact_size.y), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            w::num_input(ui, id.with("l"), &mut s.length);
+                        });
+                        if s.length != before {
+                            length_changes.push((s.schema_id.clone(), s.name.clone(), s.length));
+                        }
+                        override_cell(ui, id.with("dp"), &mut s.d_calc_override, s.d_calc, 2);
+                        override_cell(ui, id.with("di"), &mut s.d_std_int_override, s.d_std_int, 1);
+                    } else {
+                        for (v, d) in [(s.q_i, 3), (s.q_f, 3)] {
+                            ui.label(RichText::new(fmt(v, d)).monospace().color(pl.muted));
+                        }
+                        ui.label(RichText::new(if s.q_ie > 0.0 { fmt(s.q_ie, 3) } else { "-".into() }).monospace().color(pl.muted));
+                        ui.label(RichText::new(fmt(s.q_c, 3)).monospace().color(pl.ink));
+                        for (v, d) in [(s.length, 1), (s.d_calc, 2), (s.d_std_int, 1)] {
+                            ui.label(RichText::new(fmt(v, d)).monospace().color(pl.muted));
+                        }
+                    }
+                    let v_warn = velocity_out_of_range(s.v_real);
+                    ui.label(RichText::new(fmt(s.d_std_ext, 1)).monospace().color(pl.muted));
+                    ui.label(RichText::new(fmt(s.v_real, 3)).monospace().color(if v_warn { pl.warning } else { pl.muted }));
+                    ui.label(RichText::new(fmt(s.re, 0)).monospace().color(pl.muted));
+                    ui.label(RichText::new(if s.d_over_k > 0.0 { fmt(s.d_over_k, 0) } else { "-".into() }).monospace().color(pl.muted));
+                    ui.label(RichText::new(fmt(s.lambda, 4)).monospace().color(pl.muted));
+                    ui.label(RichText::new(regime(t, &s.regime)).color(if s.is_oversized() { pl.danger } else { pl.muted }));
+                    if editable && w::confirm_delete(ui, id.with("del"), t.t("common.delete"), t.t("home.deleteConfirm")) {
+                        remove = Some(i);
+                    }
+                    ui.end_row();
+                }
+            });
         });
     });
     for (schema_id, name, len) in length_changes {
@@ -476,10 +494,7 @@ pub fn step8_bar(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, st:
 
 pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st: &mut NetworkUi) {
     let pl = pal(ui);
-    let title = t.list("steps.names").get(7).cloned().unwrap_or_default();
-    w::step_header(ui, title, t.t("native.step8Subtitle"));
-
-    ui.add_space(4.0);
+    // Fără titlu: pasul e marcat în bara de sus, iar locul rămâne desenului.
     let area_h = area_height(ui, st.expanded);
     st.canvas.problems = crate::check_ui::problem_sections(p, r);
     st.canvas.tints = crate::tint::compute(p, r, t, ui.visuals().dark_mode && !st.canvas.is_capturing());
@@ -490,7 +505,13 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
                 resize_grip(ui, t);
             }
         } else {
-            st.canvas.ui(ui, t, p, area_h);
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(68.0);
+                    st.canvas.toolbar(ui, t, p);
+                });
+                ui.vertical(|ui| st.canvas.ui(ui, t, p, area_h));
+            });
             if !st.expanded {
                 resize_grip(ui, t);
             }
@@ -645,6 +666,13 @@ pub fn step9(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, net
             net.results_tab = tabs[i];
         }
         ui.add_space(8.0);
+        if matches!(net.results_tab, ResultsTab::Summary | ResultsTab::Export) {
+            let error = net.error.as_ref().map(|e| error_text(t, e));
+            let issues = crate::check_ui::open_issues(t, p, r, error);
+            if let Some(step) = crate::check_ui::issues_card(ui, t, &issues) {
+                go = Some(step);
+            }
+        }
         if net.results_tab == ResultsTab::Summary {
             summary_metrics(ui, t, p, r, net.error.is_none());
             ui.add_space(12.0);
@@ -703,7 +731,16 @@ fn summary_metrics(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, n
             }
             w::cols(ui, 4, 170.0, |c| {
                 for (k, (key, value, unit, dec)) in row.into_iter().enumerate() {
-                    w::metric_centered(&mut c[k], t.t(key), value.filter(|v| v.is_finite()), unit, dec);
+                    let value = value.filter(|v| v.is_finite());
+                    let both;
+                    let unit = match value {
+                        Some(v) if key == "step9.designFlow" => {
+                            both = format!("{unit}  ·  {} m³/h", fmt(v * 3.6, 2));
+                            both.as_str()
+                        }
+                        _ => unit,
+                    };
+                    w::metric_centered(&mut c[k], t.t(key), value, unit, dec);
                 }
             });
         }
@@ -793,27 +830,31 @@ fn export_panel(ui: &mut Ui, t: &I18n, p: &ProjectData, st: &mut NetworkUi) {
     let busy = st.export_busy;
 
     w::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new(t.t("exp.title")).size(16.0).color(pl.ink));
-                ui.label(RichText::new(t.t("exp.hint")).size(12.0).color(pl.muted));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let n = st.export_sel.len();
-                ui.add_enabled_ui(n > 0 && !busy, |ui| {
-                    if w::primary_button(ui, &t.tf("exp.exportSelected", &[("n", &n.to_string())])).clicked() {
-                        st.export_req = Some(st.export_sel.iter().copied().collect());
-                    }
-                });
-                let all = !available.is_empty() && st.export_sel.len() == available.len();
-                if w::secondary_button(ui, t.t(if all { "exp.clear" } else { "exp.selectAll" })).clicked() {
-                    if all {
-                        st.export_sel.clear();
-                    } else {
-                        st.export_sel = available.iter().copied().collect();
-                    }
+        ui.label(RichText::new(t.t("exp.title")).size(16.0).color(pl.ink));
+        ui.label(RichText::new(t.t("exp.hint")).size(12.0).color(pl.muted));
+        ui.add_space(8.0);
+        // Pe rândul lor, ca să treacă dedesubt în ferestre mici.
+        ui.horizontal_wrapped(|ui| {
+            let n = st.export_sel.len();
+            ui.add_enabled_ui(n > 0 && !busy, |ui| {
+                if w::primary_button(ui, &t.tf("exp.exportSelected", &[("n", &n.to_string())])).clicked() {
+                    st.export_req = Some(st.export_sel.iter().copied().collect());
                 }
             });
+            let dossier: Vec<ExportId> = [ExportId::DocMemoriu, ExportId::PdfPlan, ExportId::Xlsx].into_iter().filter(|id| available.contains(id)).collect();
+            ui.add_enabled_ui(!busy, |ui| {
+                if w::secondary_button(ui, t.t("exp.dossier")).on_hover_text(t.t("exp.dossierTip")).clicked() {
+                    st.export_req = Some(dossier);
+                }
+            });
+            let all = !available.is_empty() && st.export_sel.len() == available.len();
+            if w::secondary_button(ui, t.t(if all { "exp.clear" } else { "exp.selectAll" })).clicked() {
+                if all {
+                    st.export_sel.clear();
+                } else {
+                    st.export_sel = available.iter().copied().collect();
+                }
+            }
         });
         if busy {
             ui.label(RichText::new(t.t("exp.busy")).size(12.0).color(pl.accent));
@@ -822,21 +863,6 @@ fn export_panel(ui: &mut Ui, t: &I18n, p: &ProjectData, st: &mut NetworkUi) {
         for (title, rows) in &sections {
             ui.add_space(14.0);
             w::section_title(ui, t.t(title));
-            if *title == "exp.sectionProject" {
-                ui.horizontal(|ui| {
-                    ui.add_space(36.0);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(t.t("exp.save")).color(pl.ink));
-                        ui.label(RichText::new(t.t("exp.saveDesc")).size(12.0).color(pl.muted));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if w::secondary_button(ui, t.t("exp.saveBtn")).clicked() {
-                            st.save_now = true;
-                        }
-                    });
-                });
-                ui.add_space(6.0);
-            }
             for (id, key, avail) in rows {
                 let on = *avail == Avail::Yes;
                 ui.horizontal(|ui| {

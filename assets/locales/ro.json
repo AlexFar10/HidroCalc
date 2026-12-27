@@ -87,7 +87,9 @@
     "inpDesc": "Pentru verificarea calculului în EPANET, cu incendiul pe traseul critic.",
     "dxfProfile": "Profil longitudinal (CAD)",
     "dxfProfileDesc": "Traseul ales în tabul Rețea, cu cote și distanțe; înălțimile sunt mărite de 10 ori.",
-    "inpUnsized": "Tronsoane fără diametru sau fără lungime: {{names}}"
+    "inpUnsized": "Tronsoane fără diametru sau fără lungime: {{names}}",
+    "dossier": "Dosarul proiectului",
+    "dossierTip": "Exportă memoriul tehnic, planșa A3 și devizul"
   },
   "app": {
     "dbError": "Eroare la inițializarea bazei de date",
@@ -185,8 +187,9 @@
     "perspectiveInhabitants": "Locuitori în perspectivă",
     "fireReserveV": "Rezervă de incendiu",
     "vTotal": "Volum rezervor",
-    "maxHourly": "Debit orar maxim",
-    "designFlow": "Debit de dimensionare"
+    "maxHourly": "Cerință maximă orară",
+    "designFlow": "Debit de dimensionare",
+    "summary": "Rezumat"
   },
   "step1": {
     "title": "Date generale proiect",
@@ -240,9 +243,9 @@
     "korPublicMed": "Orar, public (K_or,p)",
     "kziGosp": "Zilnic, gospodăresc (K_zi)",
     "kziPublic": "Zilnic, public (K_zi,p)",
-    "dailyMeanFlow": "Debit mediu zilnic",
-    "dailyMaxFlow": "Debit maxim zilnic",
-    "hourlyMaxFlow": "Debit maxim orar",
+    "dailyMeanFlow": "Necesar mediu zilnic",
+    "dailyMaxFlow": "Necesar maxim zilnic",
+    "hourlyMaxFlow": "Necesar maxim orar",
     "domestic": "Gospodăresc",
     "public": "Public",
     "total": "Total"
@@ -255,9 +258,9 @@
     "kss": "Siguranță la sursă (Kss)",
     "ksr": "Siguranță la rezervor (Ksr)",
     "ksWarning": "⚠ Ks ≤ 0: Kss + Ksr trebuie să fie > 1 (valori tipice: Kss = 1,02, Ksr = 1,03). Calculele folosesc Ks = 0,01 până la corectare.",
-    "meanDaily": "Mediu zilnic",
-    "maxDaily": "Maxim zilnic",
-    "maxHourly": "Maxim orar"
+    "meanDaily": "Cerință medie zilnică",
+    "maxDaily": "Cerință maximă zilnică",
+    "maxHourly": "Cerință maximă orară"
   },
   "step5": {
     "title": "Hidranți",
@@ -358,7 +361,9 @@
     },
     "vCompField": "Volum de compensare (V_comp)",
     "qMinField": "Debit minim orar (Q_min)",
-    "vAvField": "Volum de avarie (V_av)"
+    "vAvField": "Volum de avarie (V_av)",
+    "crHigh": "Reduceți panta hidraulică sau lungimea rețelei, ori verificați presiunea la branșament.",
+    "crLow": "Verificați presiunea la branșament, panta hidraulică și lungimea rețelei."
   },
   "step8": {
     "tabSections": "Tronsoane",
@@ -436,7 +441,7 @@
   "step9": {
     "title": "Rezultate finale",
     "subtitle": "Sumar complet al proiectului de alimentare cu apă.",
-    "maxHourlyFlow": "Debit orar maxim",
+    "maxHourlyFlow": "Cerință maximă orară",
     "reservoirVolume": "Volum rezervor",
     "totalNetworkLength": "Lungime totală rețea",
     "sectionsCount": "Nr. tronsoane",
@@ -595,7 +600,7 @@
       "indicators": "Indicatori principali",
       "inhabitants": "Locuitori în perspectivă",
       "maxDaily": "Debit zilnic maxim",
-      "maxHourly": "Debit orar maxim",
+      "maxHourly": "Cerință maximă orară",
       "designFlow": "Debit de dimensionare",
       "fireReserve": "Rezervă de incendiu",
       "reservoir": "Volum rezervor",
@@ -753,7 +758,10 @@
     "value": "Valoare",
     "total": "Total fără TVA:",
     "currency": "lei",
-    "priceTip": "Preț unitar în lei, fără TVA"
+    "priceTip": "Preț unitar în lei, fără TVA",
+    "roundedUp": "volum rotunjit în sus",
+    "totalMissing": "completați prețurile unitare",
+    "unpriced": "articole fără preț: {{n}}"
   },
   "check": {
     "title": "Verificarea rețelei",
@@ -777,7 +785,12 @@
     "summaryTip": "Click pentru detalii.",
     "fillFlow": "Completează debitul distribuit",
     "fillFlowTip": "Adaugă diferența la debitul distribuit al tuturor tronsoanelor. Se poate anula.",
-    "flowFilled": "Debitul distribuit a crescut cu {{extra}} l/s·m pe toate tronsoanele"
+    "flowFilled": "Debitul distribuit a crescut cu {{extra}} l/s·m pe toate tronsoanele",
+    "issuesTitle": "De rezolvat înainte de predare",
+    "goTo": "Mergi la {{step}} →",
+    "issueMissing": "{{step}}: date necompletate",
+    "issueNetworkOne": "Rețea: 1 avertisment de verificat",
+    "issueNetworkMany": "Rețea: {{n}} avertismente de verificat"
   },
   "variants": {
     "title": "Variante",

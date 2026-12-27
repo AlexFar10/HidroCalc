@@ -87,6 +87,44 @@ pub fn unit_text(ctx: &egui::Context, unit: &str) -> String {
     }
 }
 
+/// Text cu simboluri („Q_n_zi_med”) în care tot ce urmează după `_` e scris ca indice, ca în formule.
+pub fn sym_job(text: &str, font: egui::FontId, color: Color32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let base = TextFormat::simple(font.clone(), color);
+    let mut low = TextFormat::simple(egui::FontId::new((font.size * 0.74).max(9.0), font.family), color);
+    low.valign = Align::BOTTOM;
+    let c: Vec<char> = text.chars().collect();
+    let alnum = |i: usize| c.get(i).is_some_and(|x| x.is_alphanumeric());
+    let mut job = LayoutJob::default();
+    let mut plain = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] == '_' && i > 0 && (alnum(i - 1) || c[i - 1] == '\'') && alnum(i + 1) {
+            job.append(&plain, 0.0, base.clone());
+            plain.clear();
+            let mut index = String::new();
+            i += 1;
+            while i < c.len() && (alnum(i) || (matches!(c[i], '_' | ',') && alnum(i + 1))) {
+                index.push(if c[i] == '_' { ',' } else { c[i] });
+                i += 1;
+            }
+            job.append(&index, 0.0, low.clone());
+        } else {
+            plain.push(c[i]);
+            i += 1;
+        }
+    }
+    job.append(&plain, 0.0, base);
+    job
+}
+
+/// Rând dintr-o formulă: monospațiat, cu indici.
+fn formula_line(ui: &mut Ui, line: &str) {
+    let text = local_decimals(&unit_text(ui.ctx(), line));
+    let job = sym_job(&text, egui::FontId::monospace(12.0), pal(ui).ink2);
+    ui.add(egui::Label::new(job).wrap());
+}
+
 /// Etichetă pentru cititoarele de ecran la un widget desenat manual.
 pub fn describe(resp: &egui::Response, kind: egui::Role, label: &str) {
     let enabled = resp.enabled();
@@ -142,50 +180,10 @@ pub fn formula(ui: &mut Ui, lines: &[String]) {
         soft_box(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
             for l in lines {
-                ui.add(egui::Label::new(RichText::new(local_decimals(&unit_text(ui.ctx(), l))).monospace().size(12.0).color(p.ink2)).wrap());
+                formula_line(ui, l);
             }
         });
     });
-}
-
-/// Celulă centrată: titlu, valoare cu unitate, apoi butonul de formule; formula
-/// (după deschidere) apare dedesubt.
-pub fn centered_result(ui: &mut Ui, title: &str, value: &str, unit: &str, lines: &[String]) {
-    use egui::text::{LayoutJob, TextFormat};
-    let p = pal(ui);
-    let medium = egui::FontId::new(15.0, egui::FontFamily::Name("Medium".into()));
-    let mut val = LayoutJob::default();
-    val.append(value, 0.0, TextFormat::simple(egui::FontId::monospace(26.0), p.ink));
-    val.append(&unit_text(ui.ctx(), unit), 6.0, TextFormat::simple(egui::FontId::proportional(12.5), p.muted));
-    let id = formula_id(ui).with("open");
-    let open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
-    let label = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("formulas_label"))).unwrap_or("Formule");
-    let mut clicked = false;
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ui.label(RichText::new(title).font(medium).color(p.ink));
-        ui.add_space(4.0);
-        ui.label(val);
-        if !lines.is_empty() {
-            let r = ui.add(egui::Label::new(RichText::new(format!("{} {label}", if open { "▾" } else { "▸" })).size(12.5).color(p.muted)).sense(egui::Sense::click()));
-            if r.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            clicked = r.clicked();
-        }
-    });
-    if clicked {
-        ui.data_mut(|d| d.insert_temp(id, !open));
-    }
-    if open {
-        ui.add_space(6.0);
-        soft_box(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            for l in lines {
-                ui.add(egui::Label::new(RichText::new(local_decimals(&unit_text(ui.ctx(), l))).monospace().size(12.0).color(p.ink2)).wrap());
-            }
-        });
-    }
 }
 
 pub fn alert(ui: &mut Ui, text: &str, danger: bool) {
@@ -193,7 +191,7 @@ pub fn alert(ui: &mut Ui, text: &str, danger: bool) {
     let (bar, bg) = if danger { (p.danger, p.danger_soft) } else { (p.warning, p.warning_soft) };
     let resp = egui::Frame::new().fill(bg).corner_radius(CornerRadius::same(8)).inner_margin(Margin { left: 16, right: 14, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(format!("⚠  {text}")).color(p.ink).size(13.0)).wrap());
+        ui.add(egui::Label::new(sym_job(&format!("⚠  {text}"), egui::FontId::proportional(13.0), p.ink)).wrap());
     });
     let r = resp.response.rect;
     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(3.0, r.height())), CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 }, bar);
@@ -281,7 +279,7 @@ fn field_label(ui: &mut Ui, label: &str, tooltip: Option<&str>, computed: bool) 
     let p = pal(ui);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let id = ui.label(RichText::new(label).size(13.0).color(p.ink2).strong()).id;
+        let id = ui.label(sym_job(label, egui::FontId::proportional(13.0), p.ink2)).id;
         if computed {
             let text = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("computed_label"))).unwrap_or("calculat");
             ui.label(RichText::new(text).size(12.0).color(p.muted).italics());
@@ -330,6 +328,16 @@ pub fn num_field(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, 
     labelled_number(ui, label, value, unit, tooltip, false)
 }
 
+/// Ca [`num_field`], pentru date opționale: 0 înseamnă necompletat și se arată ca „—”.
+pub fn num_field_optional(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>) -> bool {
+    let mut changed = false;
+    ui.vertical(|ui| {
+        let label_id = field_label(ui, label, None, false);
+        changed = num_input_labelled(ui, egui::Id::unique(("num", label)).with(ui.scope_id()), value, unit, Some(label_id), false, true);
+    });
+    changed
+}
+
 /// Ca [`num_field`], pentru mărimi care pot fi și negative (cote, rata de creștere).
 pub fn num_field_signed(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, tooltip: Option<&str>) -> bool {
     labelled_number(ui, label, value, unit, tooltip, true)
@@ -339,28 +347,36 @@ fn labelled_number(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>
     let mut changed = false;
     ui.vertical(|ui| {
         let label_id = field_label(ui, label, tooltip, false);
-        changed = num_input_labelled(ui, egui::Id::unique(("num", label)).with(ui.scope_id()), value, unit, Some(label_id), signed);
+        changed = num_input_labelled(ui, egui::Id::unique(("num", label)).with(ui.scope_id()), value, unit, Some(label_id), signed, false);
     });
     changed
 }
 
 /// Doar căsuța numerică (fără etichetă), pentru tabele.
 pub fn num_input(ui: &mut Ui, id: egui::Id, value: &mut f64) -> bool {
-    num_input_labelled(ui, id, value, None, None, false)
+    num_input_labelled(ui, id, value, None, None, false, false)
 }
 
-fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&str>, label: Option<egui::Id>, signed: bool) -> bool {
+fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&str>, label: Option<egui::Id>, signed: bool, blank_zero: bool) -> bool {
     let unit = unit.map(|u| unit_text(ui.ctx(), u));
     let unit = unit.as_deref();
     let parse = |s: &str| parse_decimal(s).filter(|v| signed || *v >= 0.0);
     let buf_id = id.with("buf");
     let edit_id = id.with("edit");
     let focused = ui.memory(|m| m.has_focus(edit_id));
-    let mut buf = if focused { ui.data(|d| d.get_temp::<String>(buf_id)).unwrap_or_else(|| display_num(*value)) } else { display_num(*value) };
+    let shown = || if blank_zero && *value == 0.0 { String::new() } else { display_num(*value) };
+    let mut buf = if focused { ui.data(|d| d.get_temp::<String>(buf_id)).unwrap_or_else(shown) } else { shown() };
     let width = ui.available_width().max(50.0);
     let right = unit.map_or(8, |u| (u.chars().count() as f32 * 7.5 + 18.0) as i8);
-    let mut resp =
-        ui.add(TextEdit::singleline(&mut buf).id(edit_id).align(egui::Align2::LEFT_CENTER).desired_width(width).margin(Margin { left: 8, right, top: 4, bottom: 4 }).font(egui::TextStyle::Monospace));
+    let mut resp = ui.add(
+        TextEdit::singleline(&mut buf)
+            .hint_text(if blank_zero { "—" } else { "" })
+            .id(edit_id)
+            .align(egui::Align2::LEFT_CENTER)
+            .desired_width(width)
+            .margin(Margin { left: 8, right, top: 4, bottom: 4 })
+            .font(egui::TextStyle::Monospace),
+    );
     if let Some(u) = unit {
         ui.painter().text(resp.rect.right_center() - egui::vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, u, egui::FontId::monospace(12.0), pal(ui).muted);
     }
@@ -471,7 +487,7 @@ pub fn result_card(ui: &mut Ui, label: &str, symbol: &str, value: f64, unit: &st
     let p = pal(ui);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(RichText::new(label).size(13.0).color(p.ink2));
+        ui.label(sym_job(label, egui::FontId::proportional(13.0), p.ink2));
         ui.horizontal(|ui| {
             let base = if size == CardSize::Large { 28.0 } else { 19.0 };
             let sz = if primary { base + 3.0 } else { base };
@@ -481,7 +497,7 @@ pub fn result_card(ui: &mut Ui, label: &str, symbol: &str, value: f64, unit: &st
             }
         });
         if !symbol.is_empty() {
-            ui.label(RichText::new(symbol).monospace().size(12.0).color(p.muted));
+            ui.label(sym_job(symbol, egui::FontId::monospace(12.0), p.muted));
         }
     });
 }
@@ -618,25 +634,30 @@ pub fn tool_button_w(ui: &mut Ui, text: &str, selected: bool) -> egui::Response 
     }
 }
 
-/// Buton de paletă pe toată lățimea, cu pictogramă (desenată de `icon`) și text.
-pub fn tool_button_icon(ui: &mut Ui, text: &str, selected: bool, icon: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> egui::Response {
+/// Instrument din bara de lângă desen: doar pictograma; numele îl citesc cititoarele de ecran.
+pub fn tool_icon(ui: &mut Ui, name: &str, selected: bool, icon: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> egui::Response {
     let p = pal(ui);
-    let size = egui::vec2(ui.available_width(), 28.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
-    let hot = resp.hovered();
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(32.0, 30.0), egui::Sense::click_and_drag());
     let fill = if selected {
         p.accent_soft
-    } else if hot {
+    } else if resp.hovered() {
         p.border
     } else {
         p.panel2
     };
     ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    let fg = if selected { p.accent } else { p.ink2 };
-    icon(ui.painter(), egui::pos2(rect.left() + 15.0, rect.center().y), fg);
-    ui.painter().text(egui::pos2(rect.left() + 30.0, rect.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(12.5), if selected { p.ink } else { p.ink2 });
-    describe(&resp, egui::Role::Button, text);
+    icon(ui.painter(), rect.center(), if selected { p.accent } else { p.ink2 });
+    describe(&resp, egui::Role::Button, name);
     resp
+}
+
+/// Celulă de tabel cu lățime fixă, aliniată la dreapta (cifrele se citesc pe coloană).
+pub fn right_cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
+    let height = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(egui::vec2(width, height), Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_width(width);
+        add(ui);
+    });
 }
 
 /// Buton pătrat cu pictogramă desenată de `icon` (painter, dreptunghi, culoare, fundal), cu fundal discret.
@@ -799,6 +820,12 @@ mod tests {
         assert_eq!(parse_decimal(&display_num(0.15)), Some(0.15));
         set_decimal_comma(false);
         assert_eq!(fmt(12.5, 2), "12.50");
+    }
+
+    #[test]
+    fn symbols_get_subscripts() {
+        let job = sym_job("Q_n_zi_med = Q'_IC (K_or,p), gata_", egui::FontId::proportional(12.0), Color32::BLACK);
+        assert_eq!(job.text, "Qn,zi,med = Q'IC (Kor,p), gata_");
     }
 
     #[test]

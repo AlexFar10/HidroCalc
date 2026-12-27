@@ -888,29 +888,28 @@ impl CanvasUi {
         });
     }
 
-    /// Paleta de desen din bara laterală (pasul 8, planul 2D).
-    pub fn palette(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
-        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-
-        w::section_title(ui, t.t("native.drawTools"));
+    /// Instrumentele, pe două coloane, lipite de desen: rămân la îndemână și în ecran complet sau
+    /// cu bara laterală ascunsă.
+    pub fn toolbar(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
+        ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
         for pair in Tool::ALL.chunks(2) {
-            ui.columns(2, |c| {
-                for (i, (tool, key)) in pair.iter().enumerate() {
+            ui.horizontal(|ui| {
+                for (tool, key) in pair {
                     let short = if matches!(tool, Tool::Rezervor | Tool::Sursa) { key.to_string() } else { format!("{key}Short") };
                     let tool = *tool;
-                    let resp = w::tool_button_icon(&mut c[i], t.t(&format!("canvas.tools.{short}")), self.tool == tool, |p, ctr, col| paint_tool_icon(p, ctr, tool, col));
+                    let resp = w::tool_icon(ui, t.t(&format!("canvas.tools.{short}")), self.tool == tool, |p, ctr, col| paint_tool_icon(p, ctr, tool, col));
                     if tool.droppable() {
                         if resp.drag_started() {
-                            egui::DragAndDrop::set_payload(c[i].ctx(), tool);
+                            egui::DragAndDrop::set_payload(ui.ctx(), tool);
                         }
                         if resp.dragged() {
                             // Fantoma componentei urmărește cursorul până e lăsată pe desen.
-                            if let Some(pos) = c[i].ctx().pointer_latest_pos() {
-                                let painter = c[i].ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("dnd_ghost")));
-                                painter.circle_filled(pos, 15.0, pal(&c[i]).accent_soft);
-                                paint_tool_icon(&painter, pos, tool, pal(&c[i]).accent);
+                            if let Some(pos) = ui.ctx().pointer_latest_pos() {
+                                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("dnd_ghost")));
+                                painter.circle_filled(pos, 15.0, pal(ui).accent_soft);
+                                paint_tool_icon(&painter, pos, tool, pal(ui).accent);
                             }
-                            c[i].ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                         }
                     }
                     let tip = if tool.droppable() {
@@ -924,30 +923,40 @@ impl CanvasUi {
                 }
             });
         }
-
-        ui.add_space(10.0);
-        w::section_title(ui, t.t("native.viewTools"));
-        ui.columns(4, |c| {
+        ui.add_space(8.0);
+        let small = |ui: &mut Ui, text: &str| ui.add_sized([32.0, 28.0], egui::Button::new(text).fill(pal(ui).panel2).stroke(Stroke::NONE).corner_radius(egui::CornerRadius::same(6)));
+        ui.horizontal(|ui| {
             let can_undo = !self.undo.is_empty();
-            if c[0].add_enabled_ui(can_undo, |ui| w::tool_button_w(ui, "↶", false)).inner.on_hover_text(w::keys_text(c[0].ctx(), t.t("canvas.undoTitle"))).clicked() {
+            if ui.add_enabled_ui(can_undo, |ui| small(ui, "↶")).inner.on_hover_text(w::keys_text(ui.ctx(), t.t("canvas.undoTitle"))).clicked() {
                 self.undo_once(p);
             }
             let can_redo = !self.redo.is_empty();
-            if c[1].add_enabled_ui(can_redo, |ui| w::tool_button_w(ui, "↷", false)).inner.on_hover_text(w::keys_text(c[1].ctx(), t.t("canvas.redoTitle"))).clicked() {
+            if ui.add_enabled_ui(can_redo, |ui| small(ui, "↷")).inner.on_hover_text(w::keys_text(ui.ctx(), t.t("canvas.redoTitle"))).clicked() {
                 self.redo_once(p);
             }
-            if w::tool_button_w(&mut c[2], "−", false).on_hover_text(t.t("canvas.zoomOut")).clicked() {
+        });
+        ui.horizontal(|ui| {
+            if small(ui, "−").on_hover_text(t.t("canvas.zoomOut")).clicked() {
                 self.zoom = (self.zoom / 1.25).max(ZOOM_MIN);
             }
-            if w::tool_button_w(&mut c[3], "+", false).on_hover_text(t.t("canvas.zoomIn")).clicked() {
+            if small(ui, "+").on_hover_text(t.t("canvas.zoomIn")).clicked() {
                 self.zoom = (self.zoom * 1.25).min(ZOOM_MAX);
             }
         });
-        if w::tool_button_w(ui, &format!("{}  ·  {:.0}%", t.t("native.fit"), self.zoom * 100.0), false).clicked() {
+        let fit = ui.add_sized(
+            [68.0, 28.0],
+            egui::Button::new(RichText::new(format!("{:.0}%", self.zoom * 100.0)).size(12.0)).fill(pal(ui).panel2).stroke(Stroke::NONE).corner_radius(egui::CornerRadius::same(6)),
+        );
+        w::describe(&fit, egui::Role::Button, t.t("native.fit"));
+        if fit.on_hover_text(t.t("native.fit")).clicked() {
             self.fitted = false;
         }
+    }
 
-        ui.add_space(10.0);
+    /// Paleta de desen din bara laterală (pasul 8, planul 2D).
+    pub fn palette(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
+        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+
         w::fold(ui, "fold_scale", t.t("native.scaleGrid"), true, |ui| self.scale_section(ui, t, p));
         ui.add_space(4.0);
         w::fold(ui, "fold_import", t.t("import.title"), false, |ui| self.import_section(ui, t));

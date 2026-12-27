@@ -105,7 +105,9 @@ impl HidroApp {
             ui.add_space(BAR_H - BAR_ROW_H);
             let full = egui::vec2(ui.available_width(), 34.0);
             let button = |text: &str, color| egui::Button::new(RichText::new(text).color(color)).corner_radius(CornerRadius::same(8));
-            new = ui.add_sized(full, button(self.t.t("home.newProject"), p.accent_fg).fill(p.accent).stroke(Stroke::NONE)).clicked();
+            // Pe ecranul gol butonul principal e cel din îndrumare; aici rămâne unul obișnuit.
+            let (fg, fill, stroke) = if self.projects.is_empty() { (p.ink, p.panel2, Stroke::new(1.0, p.border_strong)) } else { (p.accent_fg, p.accent, Stroke::NONE) };
+            new = ui.add_sized(full, button(self.t.t("home.newProject"), fg).fill(fill).stroke(stroke)).clicked();
             ui.add_space(2.0);
             import = ui.add_sized(full, button(self.t.t("home.importProject"), p.ink).fill(p.panel2).stroke(Stroke::new(1.0, p.border_strong))).clicked();
             ui.add_space(2.0);

@@ -6,6 +6,7 @@ use eframe::egui::{self, RichText, Ui};
 use hidro_core::check::{check_network, FlowBalance, NetworkCheck, MH2O_PER_BAR};
 use hidro_core::model::ProjectData;
 use hidro_core::pipeline::ProjectResults;
+use hidro_core::progress::{step_states, StepState, RESERVOIR_HEAD_RANGE};
 
 /// Avertismentele, cele grave primele: (text, grav).
 pub fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
@@ -53,6 +54,75 @@ pub fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
 /// Q_dim; `None` dacă debitul e destul sau dacă lipsesc hidranți.
 fn missing_linear_flow(c: &NetworkCheck) -> Option<f64> {
     (c.balance() == FlowBalance::TooLow && c.hydrants >= c.fires && c.total_length > 0.0).then_some((c.q_needed - c.q_in) / c.total_length)
+}
+
+/// Ce mai e de rezolvat în proiect: (pasul, text, grav). Aceeași listă pentru Sumar, Export și
+/// indiciile din bara de pași.
+pub fn open_issues(t: &I18n, p: &ProjectData, r: &ProjectResults, network_error: Option<String>) -> Vec<(u32, String, bool)> {
+    let names = t.list("steps.names");
+    let name = |step: u32| names.get(step as usize - 1).copied().unwrap_or_default();
+    let states = step_states(p, r, network_error.is_none(), crate::canvas::scale_ratio(p));
+    let mut out = Vec::new();
+    // Doar pașii completați de utilizator; ceilalți decurg din ei.
+    for step in [1, 2, 7, 8] {
+        if states[step as usize - 1] == StepState::Empty {
+            out.push((step, t.tf("check.issueMissing", &[("step", name(step))]), false));
+        }
+    }
+    if states[3] == StepState::Warning {
+        out.push((4, format!("{}: {}", name(4), t.t("step4.ksWarning").trim_start_matches("⚠ ")), true));
+    }
+    if states[6] == StepState::Warning {
+        out.push((7, format!("{}: {}", name(7), reservoir_warning(t, p, r)), true));
+    }
+    if states[7] == StepState::Warning {
+        let mut list = match network_error {
+            Some(e) => vec![(e, true)],
+            None => messages(t, &check_network(p, r)),
+        };
+        if hidro_core::schema::table_is_stale(&p.network_schema, &p.network_sections, crate::canvas::scale_ratio(p)) {
+            list.push((t.t("check.tableStale").to_string(), false));
+        }
+        let text = match list.len() {
+            0 | 1 => t.t("check.issueNetworkOne").to_string(),
+            n => t.tf("check.issueNetworkMany", &[("n", &n.to_string())]),
+        };
+        out.push((8, text, list.iter().any(|x| x.1)));
+    }
+    out.sort_by_key(|x| x.0);
+    out
+}
+
+/// Diferența dintre radierul rezervorului și branșament, cu ce se poate schimba.
+pub fn reservoir_warning(t: &I18n, p: &ProjectData, r: &ProjectResults) -> String {
+    let diff = r.reservoir.cota_radier - p.reservoir.cota_teren;
+    let hint = if diff > *RESERVOIR_HEAD_RANGE.end() { "step7.crHigh" } else { "step7.crLow" };
+    format!("{}. {}", t.tf("step7.crWarning", &[("diff", &fmt(diff, 2))]).trim_start_matches("⚠ "), t.t(hint))
+}
+
+/// Cardul „De rezolvat”; întoarce pasul la care s-a cerut să se meargă.
+pub fn issues_card(ui: &mut Ui, t: &I18n, issues: &[(u32, String, bool)]) -> Option<u32> {
+    let mut go = None;
+    if issues.is_empty() {
+        return go;
+    }
+    let pl = pal(ui);
+    w::card(ui, |ui| {
+        ui.label(RichText::new(t.t("check.issuesTitle")).strong());
+        ui.add_space(4.0);
+        for (step, text, danger) in issues {
+            w::alert(ui, text, *danger);
+            let name = t.list("steps.names").get(*step as usize - 1).copied().unwrap_or_default();
+            ui.with_layout(egui::Layout::top_down(egui::Align::RIGHT), |ui| {
+                if ui.link(RichText::new(t.tf("check.goTo", &[("step", name)])).size(13.0).color(pl.accent)).clicked() {
+                    go = Some(*step);
+                }
+            });
+            ui.add_space(4.0);
+        }
+    });
+    ui.add_space(12.0);
+    go
 }
 
 /// Nu desenează nimic dacă rețeaua nu are tronsoane. Întoarce debitul distribuit de adăugat,
@@ -134,16 +204,25 @@ fn table(ui: &mut Ui, t: &I18n, c: &NetworkCheck) {
     let pl = pal(ui);
     let id = ui.scope_id().with("pressures");
     egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).show(ui, |ui| {
-        egui::Grid::new(id).striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
+        let col = ((ui.available_width() - 6.0 * 18.0 - 14.0) / 7.0).floor().max(72.0);
+        egui::Grid::new(id).striped(true).spacing([18.0, 4.0]).min_col_width(col).show(ui, |ui| {
             for k in ["colSection", "colCotaDownVal", "colHPiezDown", "colPressureDown", "colPressureDownBar", "colHnec", "colVerification"] {
-                let label = ui.label(RichText::new(t.t(&format!("step8.{k}"))).size(12.0).strong().color(pl.muted));
-                if k != "colSection" {
-                    label.on_hover_text(t.t(&format!("step8.{k}Tip")));
+                let text = w::sym_job(t.t(&format!("step8.{k}")), egui::FontId::proportional(12.0), pl.muted);
+                if k == "colSection" || k == "colVerification" {
+                    ui.label(text);
+                } else {
+                    w::right_cell(ui, col, |ui| {
+                        ui.label(text).on_hover_text(t.t(&format!("step8.{k}Tip")));
+                    });
                 }
             }
             ui.end_row();
             for n in &c.nodes {
-                let num = |ui: &mut Ui, v: Option<f64>| ui.label(RichText::new(v.map_or("-".into(), |v| fmt(v, 2))).monospace().color(pl.ink2));
+                let num = |ui: &mut Ui, v: Option<f64>| {
+                    w::right_cell(ui, col, |ui| {
+                        ui.label(RichText::new(v.map_or("-".into(), |v| fmt(v, 2))).monospace().color(pl.ink2));
+                    });
+                };
                 ui.label(RichText::new(&n.name).strong());
                 num(ui, n.cota);
                 num(ui, n.values.h_piez_down);

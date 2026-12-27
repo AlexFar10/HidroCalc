@@ -87,7 +87,9 @@
     "inpDesc": "For checking the calculation in EPANET, with the fire on the critical path.",
     "dxfProfile": "Longitudinal profile (CAD)",
     "dxfProfileDesc": "The path chosen in the Network tab, with elevations and distances; heights are enlarged 10 times.",
-    "inpUnsized": "Sections without a diameter or length: {{names}}"
+    "inpUnsized": "Sections without a diameter or length: {{names}}",
+    "dossier": "Project dossier",
+    "dossierTip": "Exports the technical report, the A3 sheet and the cost estimate"
   },
   "tips": {
     "Coeficient de pierderi tehnice în rețeaua de distribuție (K_p). Sursă: NP 133.": "Technical loss coefficient of the distribution network (K_p). Source: NP 133.",
@@ -245,8 +247,9 @@
     "perspectiveInhabitants": "Future population",
     "fireReserveV": "Fire reserve",
     "vTotal": "Reservoir volume",
-    "maxHourly": "Max hourly flow",
-    "designFlow": "Design flow"
+    "maxHourly": "Peak hourly demand",
+    "designFlow": "Design flow",
+    "summary": "Summary"
   },
   "step1": {
     "title": "Project general data",
@@ -300,9 +303,9 @@
     "korPublicMed": "Hourly, public (K_or,p)",
     "kziGosp": "Daily, domestic (K_zi)",
     "kziPublic": "Daily, public (K_zi,p)",
-    "dailyMeanFlow": "Daily mean flow",
-    "dailyMaxFlow": "Daily maximum flow",
-    "hourlyMaxFlow": "Hourly maximum flow",
+    "dailyMeanFlow": "Mean daily need",
+    "dailyMaxFlow": "Peak daily need",
+    "hourlyMaxFlow": "Peak hourly need",
     "domestic": "Domestic",
     "public": "Public",
     "total": "Total"
@@ -315,9 +318,9 @@
     "kss": "Safety at source (Kss)",
     "ksr": "Safety at reservoir (Ksr)",
     "ksWarning": "⚠ Ks ≤ 0: kss + ksr must be > 1 (typical: kss=1.02, ksr=1.03). Calculations use Ks = 0.01 until corrected.",
-    "meanDaily": "Mean daily",
-    "maxDaily": "Maximum daily",
-    "maxHourly": "Maximum hourly"
+    "meanDaily": "Mean daily demand",
+    "maxDaily": "Peak daily demand",
+    "maxHourly": "Peak hourly demand"
   },
   "step5": {
     "title": "Hydrants",
@@ -418,7 +421,9 @@
     },
     "vCompField": "Compensation volume (V_comp)",
     "qMinField": "Minimum hourly flow (Q_min)",
-    "vAvField": "Emergency volume (V_av)"
+    "vAvField": "Emergency volume (V_av)",
+    "crHigh": "Lower the hydraulic slope or network length, or check the pressure at the service connection.",
+    "crLow": "Check the pressure at the service connection, the hydraulic slope and the network length."
   },
   "step8": {
     "tabSections": "Sections",
@@ -496,7 +501,7 @@
   "step9": {
     "title": "Final results",
     "subtitle": "Complete summary of the water supply project.",
-    "maxHourlyFlow": "Maximum hourly flow",
+    "maxHourlyFlow": "Peak hourly demand",
     "reservoirVolume": "Reservoir volume",
     "totalNetworkLength": "Total network length",
     "sectionsCount": "No. of sections",
@@ -655,7 +660,7 @@
       "indicators": "Main indicators",
       "inhabitants": "Future population",
       "maxDaily": "Maximum daily flow",
-      "maxHourly": "Maximum hourly flow",
+      "maxHourly": "Peak hourly demand",
       "designFlow": "Design flow",
       "fireReserve": "Fire reserve",
       "reservoir": "Reservoir volume",
@@ -813,7 +818,10 @@
     "value": "Value",
     "total": "Total excl. VAT:",
     "currency": "RON",
-    "priceTip": "Unit price in RON, excl. VAT"
+    "priceTip": "Unit price in RON, excl. VAT",
+    "roundedUp": "volume rounded up",
+    "totalMissing": "enter the unit prices",
+    "unpriced": "items without a price: {{n}}"
   },
   "check": {
     "title": "Network check",
@@ -837,7 +845,12 @@
     "summaryTip": "Click for details.",
     "fillFlow": "Fill in the distributed flow",
     "fillFlowTip": "Adds the difference to the distributed flow of every section. Can be undone.",
-    "flowFilled": "The distributed flow was raised by {{extra}} l/s·m on every section"
+    "flowFilled": "The distributed flow was raised by {{extra}} l/s·m on every section",
+    "issuesTitle": "To fix before delivery",
+    "goTo": "Go to {{step}} →",
+    "issueMissing": "{{step}}: data missing",
+    "issueNetworkOne": "Network: 1 warning to check",
+    "issueNetworkMany": "Network: {{n}} warnings to check"
   },
   "variants": {
     "title": "Variants",

@@ -42,7 +42,7 @@ fn opts(t: &I18n, prefix: &str, items: &[(&str, &str)]) -> Vec<(String, String)>
 // ─── Pasul 1 ────────────────────────────────────────────────────────────────
 
 fn step1(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
-    w::centered(ui, 720.0, |ui| {
+    w::centered(ui, 860.0, |ui| {
         w::step_header(ui, t.t("step1.title"), t.t("step1.subtitle"));
         let g = &mut p.general;
         w::card(ui, |ui| {
@@ -136,20 +136,31 @@ fn step2(ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
             let kinds: Vec<(String, String)> = INSTITUTION_DEFAULTS.iter().map(|i| (i.kind.to_string(), t.tip(i.kind).to_string())).collect();
             let mut remove = None;
             // Tabelul lat se derulează orizontal în propriul card (nu iese din fereastră).
-            let table = egui::ScrollArea::horizontal().id_salt("public_consumers_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible).auto_shrink([false, true]);
+            let table = egui::ScrollArea::horizontal().id_salt("public_consumers_scroll").auto_shrink([false, true]);
             table.show(ui, |ui| {
                 egui::Grid::new("public_consumers").striped(true).spacing([6.0, 6.0]).min_col_width(60.0).show(ui, |ui| {
                     for h in [
                         t.t("step2.colInstitutionType").to_string(),
                         t.t("step2.colUnits").to_string(),
-                        format!("{} (Npi)", t.t("step2.colConsumers")),
+                        t.t("step2.colConsumers").to_string(),
                         t.t("step2.colConsumerType").to_string(),
-                        format!("{} (q_pi)", t.t("step2.colQSpecific")),
+                        t.t("step2.colQSpecific").to_string(),
                         t.t("step2.colHoursPerDay").to_string(),
                         t.t("step2.colKor").to_string(),
                         String::new(),
-                    ] {
-                        ui.label(RichText::new(h.to_uppercase()).size(12.0).color(pl.muted).strong());
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        // Simbolul rămâne cu literele lui (nu majuscule), cu indice.
+                        let (i, h) = h;
+                        let text = match i {
+                            2 => format!("{} (N_pi)", h.to_uppercase()),
+                            4 => format!("{} (q_pi)", h.to_uppercase()),
+                            6 => h,
+                            _ => h.to_uppercase(),
+                        };
+                        ui.label(w::sym_job(&text, egui::FontId::proportional(12.0), pl.muted));
                     }
                     ui.end_row();
                     for (i, pc) in c.public_consumers.iter_mut().enumerate() {
@@ -314,14 +325,17 @@ fn step4(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
             |ui, k| {
                 w::card(ui, |ui| {
                     w::result_card(ui, t.t("step4.maxHourly"), "Q_s_or_max", wd.q_s_or_max_ls, "l/s", true, CardSize::Large);
+                    if wd.q_s_or_max.is_finite() {
+                        ui.label(RichText::new(format!("= {} {}", w::fmt(wd.q_s_or_max, 2), w::unit_text(ui.ctx(), "m³/h"))).monospace().size(12.0).color(pal(ui).muted));
+                    }
                     ui.add_space(10.0);
                     let items = [
                         (t.t("step4.meanDaily"), wd.q_s_zi_med, "m³/zi", wn.q_n_zi_med, "Q_s_zi_med"),
                         (t.t("step4.maxDaily"), wd.q_s_zi_max, "m³/zi", wn.q_n_zi_max, "Q_s_zi_max"),
                         (t.t("step4.maxHourly"), wd.q_s_or_max, "m³/h", wn.q_n_or_max, "Q_s_or_max"),
                     ];
-                    w::cols(ui, 3, 150.0, |c| {
-                        for (i, (label, v, unit, _, symbol)) in items.iter().enumerate() {
+                    w::cols(ui, 2, 150.0, |c| {
+                        for (i, (label, v, unit, _, symbol)) in items.iter().take(2).enumerate() {
                             w::result_card(&mut c[i], label, symbol, *v, unit, false, CardSize::Normal);
                         }
                     });
@@ -451,15 +465,13 @@ fn step5(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
 fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
     let pl = pal(ui);
-    w::centered(ui, 860.0, |ui| {
+    w::centered(ui, 900.0, |ui| {
         w::step_header(ui, t.t("step6.title"), t.t("step6.subtitle"));
         let k = &p.water_demand_coefficients;
         let h = &p.hydrants;
         let (wd, hy, df) = (&r.water_demand, &r.hydrants, &r.design_flows);
         let rows = [
             (
-                "C",
-                pl.cat_capture,
                 t.t("step6.captare"),
                 t.t("step6.captareSubtitle"),
                 "Q_IC",
@@ -468,8 +480,6 @@ fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 vec![format!("Q_IC = Q_s_zi_max + kp × ks × Q_RI = {} + {} × {} × {} = {} m³/zi", w::fmt(wd.q_s_zi_max, 3), k.kp, w::fmt(wd.ks_safe, 4), w::fmt(hy.q_ri, 3), w::fmt(df.q_ic, 3))],
             ),
             (
-                "T",
-                pl.cat_treat,
                 t.t("step6.stTratare"),
                 t.t("step6.stTratareSubtitle"),
                 "Q'_IC",
@@ -478,8 +488,6 @@ fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 vec![format!("Q'_IC = Q_IC × k_sr / k_s = {} × {} / {} = {} m³/zi", w::fmt(df.q_ic, 3), k.ksr, w::fmt(wd.ks_safe, 4), w::fmt(df.q_ic_prime, 3))],
             ),
             (
-                "R",
-                pl.cat_rezervor,
                 t.t("step6.rezervor"),
                 t.t("step6.rezervorSubtitle"),
                 "Q_IIC",
@@ -498,8 +506,6 @@ fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 ],
             ),
             (
-                "D",
-                pl.teal,
                 t.t("step6.retea"),
                 t.t("step6.reteaSubtitle"),
                 "Q_IIV",
@@ -508,16 +514,42 @@ fn step6(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 vec![format!("Q_dim = max(Q_IIC, Q_IIV) = max({}, {}) = {} m³/h", w::fmt(df.q_iic, 3), w::fmt(df.q_iiv, 3), w::fmt(df.q_dim_network, 3)), t.t("step6.qDimExplanation").to_string()],
             ),
         ];
-        for pair in rows.chunks(2) {
-            w::cols(ui, 2, 240.0, |c| {
-                for (i, (_b, _col, title, subtitle, qlabel, qv, unit, lines)) in pair.iter().enumerate() {
-                    w::card(&mut c[i], |ui| {
-                        w::centered_result(ui, &format!("{title} · {subtitle}"), &w::fmt(*qv, 2), &format!("{unit}  ·  {qlabel}"), lines);
+        // Schema traseului apei: captare → tratare → rezervor → rețea.
+        w::card(ui, |ui| {
+            let in_a_row = ui.available_width() >= 4.0 * 150.0 + 3.0 * ui.spacing().item_spacing.x;
+            let resp = w::cols(ui, 4, 150.0, |c| {
+                let mut tops = Vec::new();
+                for (i, (title, subtitle, symbol, q, unit, _)) in rows.iter().enumerate() {
+                    c[i].vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        let head = ui.label(RichText::new(*title).font(egui::FontId::new(14.0, egui::FontFamily::Name("Medium".into()))).color(pl.ink));
+                        tops.push(head.rect);
+                        ui.label(RichText::new(*subtitle).size(12.0).color(pl.muted));
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(w::fmt(*q, 2)).monospace().size(24.0).color(pl.ink));
+                        ui.label(w::sym_job(&format!("{}  ·  {symbol}", w::unit_text(ui.ctx(), unit)), egui::FontId::proportional(12.5), pl.muted));
+                        if *unit == "m³/h" && q.is_finite() {
+                            ui.label(RichText::new(format!("= {} l/s", w::fmt(q / 3.6, 2))).monospace().size(12.0).color(pl.muted));
+                        }
                     });
                 }
+                tops
             });
+            if in_a_row {
+                let stroke = egui::Stroke::new(1.5, pl.accent);
+                for pair in resp.windows(2) {
+                    let (from, to) = (pair[0].right_center() + egui::vec2(10.0, 0.0), pair[1].left_center() - egui::vec2(10.0, 0.0));
+                    if to.x - from.x > 12.0 {
+                        ui.painter().line_segment([from, to], stroke);
+                        ui.painter().line_segment([to, to + egui::vec2(-7.0, -5.0)], stroke);
+                        ui.painter().line_segment([to, to + egui::vec2(-7.0, 5.0)], stroke);
+                    }
+                }
+            }
             ui.add_space(12.0);
-        }
+            let lines: Vec<String> = rows.iter().flat_map(|row| row.5.iter().cloned()).collect();
+            w::formula(ui, &lines);
+        });
     })
 }
 
@@ -532,6 +564,20 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
         let rr = &r.reservoir;
         let cr_diff = rr.cota_radier - rz.cota_teren;
         let cr_warning = rz.hb > 0.0 && !RESERVOIR_HEAD_RANGE.contains(&cr_diff);
+        let warning = cr_warning.then(|| {
+            let hint = if cr_diff > *RESERVOIR_HEAD_RANGE.end() { "step7.crHigh" } else { "step7.crLow" };
+            (t.tf("step7.crWarning", &[("diff", &w::fmt(cr_diff, 2))]), t.t(hint))
+        });
+
+        w::cols(ui, 2, 240.0, |c| {
+            w::result_card(&mut c[0], t.t("step7.vTotalCard"), "V_rez", rr.v_total, "m³", true, CardSize::Large);
+            w::result_card(&mut c[1], t.t("step7.cotaRadier"), "C_R", rr.cota_radier, "mdMN", true, CardSize::Large);
+        });
+        if let Some((text, hint)) = &warning {
+            ui.add_space(6.0);
+            w::alert(ui, &format!("{}. {hint}", text.trim_start_matches("⚠ ")), true);
+        }
+        ui.add_space(12.0);
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.cotesGeometrie"));
@@ -572,8 +618,8 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                     false,
                 );
                 w::computed_field(&mut c[2], t.t("step7.cotaRadier"), &w::fmt(rr.cota_radier, 2), Some("mdMN"), None, cr_warning);
-                if cr_warning {
-                    c[2].label(RichText::new(t.tf("step7.crWarning", &[("diff", &w::fmt(cr_diff, 2))])).size(12.0).color(pl.danger));
+                if let Some((text, _)) = &warning {
+                    c[2].label(w::sym_job(text, egui::FontId::proportional(12.0), pl.danger));
                 }
             });
             ui.add_space(6.0);
@@ -628,7 +674,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
                 for chunk in fields.chunks_mut(3) {
                     w::cols(ui, 3, 230.0, |c| {
                         for (i, (label, v, unit)) in chunk.iter_mut().enumerate() {
-                            w::num_field(&mut c[i], label, v, Some(unit), None);
+                            w::num_field_optional(&mut c[i], label, v, Some(unit));
                         }
                     });
                     ui.add_space(4.0);
@@ -639,7 +685,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumCompensare"));
-            ui.label(RichText::new("V_comp = c × Q_s_zi_max [m³]").monospace().size(12.0).color(pl.muted));
+            ui.label(w::sym_job("V_comp = c × Q_s_zi_max [m³]", egui::FontId::monospace(12.0), pl.muted));
             w::cols(ui, 3, 230.0, |c| {
                 w::num_field(
                     &mut c[0],
@@ -664,7 +710,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumAvarie"));
-            ui.label(RichText::new("V_av = Q_min × (T_av – T_i) – Q_a × T_av [m³]").monospace().size(12.0).color(pl.muted));
+            ui.label(w::sym_job("V_av = Q_min × (T_av – T_i) – Q_a × T_av [m³]", egui::FontId::monospace(12.0), pl.muted));
             w::cols(ui, 3, 230.0, |c| {
                 w::num_field(&mut c[0], t.t("step7.coefDebitMin"), &mut rz.coef_debit_min, None, None);
                 w::num_field(&mut c[1], t.t("step7.tAv"), &mut rz.t_av, Some("h"), None);
@@ -702,7 +748,7 @@ fn step7(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults) {
 
         w::card(ui, |ui| {
             w::section_title(ui, t.t("step7.volumTotal"));
-            ui.label(RichText::new("V_rez = V_compensare + V_rezervă_incendiu + V_avarie").monospace().size(12.0).color(pl.muted));
+            ui.label(w::sym_job("V_rez = V_compensare + V_rezervă_incendiu + V_avarie", egui::FontId::monospace(12.0), pl.muted));
             w::cols(ui, 2, 240.0, |c| {
                 w::result_card(&mut c[0], t.t("step7.vCompCard"), "", rr.v_compensation, "m³", false, CardSize::Normal);
                 w::result_card(&mut c[1], t.t("step7.vIncCard"), "", rr.v_fire_reserve, "m³", false, CardSize::Normal);

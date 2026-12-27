@@ -445,7 +445,8 @@ impl HidroApp {
         self.logo.as_ref().map(|t| t.id()).unwrap_or_default()
     }
 
-    fn save_state(&self, ui: &mut egui::Ui) {
+    /// Starea salvării; `true` la click (salvare imediată).
+    fn save_state(&self, ui: &mut egui::Ui) -> bool {
         let p = pal(ui);
         let (key, color) = if self.db.is_none() || self.save_error.is_some() {
             ("app.saveStateFailed", p.danger)
@@ -454,7 +455,16 @@ impl HidroApp {
         } else {
             ("app.saveStateSaved", p.muted)
         };
-        ui.label(RichText::new(self.t.t(key)).size(12.0).color(color));
+        let label = egui::Label::new(RichText::new(self.t.t(key)).size(12.0).color(color)).sense(egui::Sense::click());
+        ui.add(label).on_hover_text(self.t.t("exp.saveDesc")).clicked()
+    }
+
+    fn save_now(&mut self) {
+        if self.flush() {
+            self.toast(format!("{} ✓", self.t.t("exp.saveBtn")), false);
+        } else {
+            self.toast(self.t.t("app.saveStateFailed"), true);
+        }
     }
 
     /// Bara de sus a unui proiect: logo, pașii și navigarea Înapoi / Următorul.
@@ -466,12 +476,20 @@ impl HidroApp {
         let mut toggle_sidebar = false;
         let mut go_home = false;
         let mut skip = false;
+        let mut save = false;
         let closed = !self.sidebar_visible();
         let step = self.project.as_ref().map_or(0, |p| p.current_step);
         let names = self.t.list("steps.names");
         let states = match (&self.project, &self.results) {
             (Some(p), Some(r)) => step_states(p, r, self.net_ui.error.is_none(), crate::canvas::scale_ratio(p)),
             _ => [StepState::Empty; 9],
+        };
+        let issues = match (&self.project, &self.results) {
+            (Some(p), Some(r)) if states.contains(&StepState::Warning) => {
+                let error = self.net_ui.error.as_ref().map(|e| network_ui::error_text(&self.t, e));
+                crate::check_ui::open_issues(&self.t, p, r, error)
+            }
+            _ => Vec::new(),
         };
         let resp = egui::Panel::top("appbar").frame(egui::Frame::new().fill(p.panel).inner_margin(Margin::symmetric(16, 0))).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -570,14 +588,11 @@ impl HidroApp {
                         StepState::Done => "steps.done",
                         StepState::Warning => "steps.warning",
                     };
-                    let tab = widgets::StepTab {
-                        n: i + 1,
-                        name: (all_names || n == step).then_some(*name),
-                        label: &format!("{n}. {name} · {}", self.t.t(key)),
-                        state: states[i],
-                        selected: n == step,
-                        last: i + 1 == names.len(),
-                    };
+                    let mut label = format!("{n}. {name} · {}", self.t.t(key));
+                    if let Some((_, why, _)) = issues.iter().find(|x| x.0 == n) {
+                        label = format!("{label} — {why}");
+                    }
+                    let tab = widgets::StepTab { n: i + 1, name: (all_names || n == step).then_some(*name), label: &label, state: states[i], selected: n == step, last: i + 1 == names.len() };
                     if widgets::step_tab(ui, egui::vec2(col, 58.0), &tab).clicked() {
                         go = Some(n);
                     }
@@ -588,7 +603,7 @@ impl HidroApp {
                 }
                 // Starea salvării e în bara laterală; când aceasta e ascunsă, aici apare doar eroarea.
                 if warn_w > 0.0 {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.save_state(ui));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| save |= self.save_state(ui));
                 }
             });
             ui.add_space(BAR_H - BAR_ROW_H);
@@ -602,6 +617,9 @@ impl HidroApp {
         }
         if skip {
             self.focus_content = true;
+        }
+        if save {
+            self.save_now();
         }
         if go_home {
             self.close_project();
@@ -826,10 +844,14 @@ impl HidroApp {
         }
         let mut act: Option<Act> = None;
         ui.add_space(22.0);
+        let mut save = false;
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 16.0), Layout::left_to_right(Align::Center), |ui| {
             ui.label(RichText::new(self.t.t("nav.menuProject").to_uppercase()).size(12.0).strong().color(p.muted));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.save_state(ui));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| save = self.save_state(ui));
         });
+        if save {
+            self.save_now();
+        }
         let Some(project) = &mut self.project else { return };
         ui.add_space(2.0);
         let title = if project.general.name.is_empty() { self.t.t("common.newProject") } else { project.general.name.as_str() };
@@ -898,11 +920,25 @@ impl HidroApp {
                 });
             };
             let inhabitants = project.consumers.perspective_inhabitants;
-            row(ui, self.t.t("sidebar.perspectiveInhabitants"), if inhabitants > 0.0 { inhabitants } else { f64::NAN }, "loc.", 0);
-            row(ui, self.t.t("sidebar.maxHourly"), r.water_demand.q_s_or_max_ls, "l/s", 2);
-            row(ui, self.t.t("sidebar.designFlow"), r.design_flows.q_dim_network / 3.6, "l/s", 2);
-            row(ui, self.t.t("sidebar.fireReserveV"), r.hydrants.v_ri, "m³", 1);
-            row(ui, self.t.t("sidebar.vTotal"), r.reservoir.v_total, "m³", 1);
+            let rows = |ui: &mut egui::Ui| {
+                row(ui, self.t.t("sidebar.perspectiveInhabitants"), if inhabitants > 0.0 { inhabitants } else { f64::NAN }, "loc.", 0);
+                row(ui, self.t.t("sidebar.maxHourly"), r.water_demand.q_s_or_max_ls, "l/s", 2);
+                row(ui, self.t.t("sidebar.designFlow"), r.design_flows.q_dim_network / 3.6, "l/s", 2);
+                if r.design_flows.q_dim_network.is_finite() {
+                    ui.add_space(-6.0);
+                    ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
+                        ui.label(RichText::new(format!("= {} {}", widgets::fmt(r.design_flows.q_dim_network, 2), widgets::unit_text(ui.ctx(), "m³/h"))).monospace().size(12.0).color(p.muted));
+                    });
+                }
+                row(ui, self.t.t("sidebar.fireReserveV"), r.hydrants.v_ri, "m³", 1);
+                row(ui, self.t.t("sidebar.vTotal"), r.reservoir.v_total, "m³", 1);
+            };
+            // La pasul Rețea locul e al opțiunilor de desen: rezumatul stă pliat.
+            if project.current_step == 8 {
+                widgets::fold(ui, "fold_summary", self.t.t("sidebar.summary"), false, rows);
+            } else {
+                rows(ui);
+            }
         }
 
         if project.current_step == 8 && !self.net_ui.show_3d {
@@ -1259,13 +1295,6 @@ impl eframe::App for HidroApp {
         }
         if let Some(ids) = self.net_ui.export_req.take() {
             self.start_export(ids);
-        }
-        if std::mem::take(&mut self.net_ui.save_now) {
-            if self.flush() {
-                self.toast(format!("{} ✓", self.t.t("exp.saveBtn")), false);
-            } else {
-                self.toast(self.t.t("app.saveStateFailed"), true);
-            }
         }
         self.drive_export(ui.ctx());
         self.net_ui.export_busy = self.export_job.is_some();

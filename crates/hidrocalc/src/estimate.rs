@@ -46,29 +46,63 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
             return;
         }
         let mut total = 0.0;
+        let mut unpriced = 0;
+        const NUM_W: f32 = 100.0;
+        const GAP: f32 = 18.0;
+        // Coloana articolului ia tot ce rămâne, ca tabelul să umple cardul.
+        let item_w = (ui.available_width() - 40.0 - 3.0 * NUM_W - 4.0 * GAP).max(200.0);
         egui::ScrollArea::horizontal().id_salt("estimate_grid_scroll").auto_shrink([false, true]).show(ui, |ui| {
-            egui::Grid::new("estimate_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
-                for h in ["estimate.item", "estimate.um", "estimate.qty", "estimate.unitPrice", "estimate.value"] {
-                    ui.label(RichText::new(t.t(h)).size(12.0).strong().color(pl.muted));
+            egui::Grid::new("estimate_grid").striped(true).spacing([GAP, 4.0]).show(ui, |ui| {
+                for (i, h) in ["estimate.item", "estimate.um", "estimate.qty", "estimate.unitPrice", "estimate.value"].into_iter().enumerate() {
+                    let text = RichText::new(t.t(h)).size(12.0).strong().color(pl.muted);
+                    match i {
+                        0 => {
+                            ui.scope(|ui| {
+                                ui.set_min_width(item_w);
+                                ui.label(text);
+                            });
+                        }
+                        1 => {
+                            ui.label(text);
+                        }
+                        _ => w::right_cell(ui, NUM_W, |ui| {
+                            ui.label(text);
+                        }),
+                    }
                 }
                 ui.end_row();
                 for it in &q.items {
                     let mut price = price_of(&pr, it);
-                    ui.label(RichText::new(&it.denumire).size(12.5));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&it.denumire).size(12.5));
+                        if it.key == "reservoir" {
+                            ui.label(RichText::new(format!("({})", t.t("estimate.roundedUp"))).size(12.0).color(pl.muted));
+                        }
+                    });
                     ui.label(RichText::new(&it.um).size(12.0).color(pl.muted));
-                    ui.label(RichText::new(fmt(it.cantitate, 2)).monospace());
-                    if ui
-                        .add(egui::DragValue::new(&mut price).speed(1.0).range(0.0..=1.0e9).min_decimals(0).max_decimals(2).custom_parser(w::parse_decimal))
-                        .on_hover_text(t.t("estimate.priceTip"))
-                        .changed()
-                    {
-                        pr.remove(&it.denumire);
-                        pr.insert(it.key.clone(), json!(price));
-                        changed = true;
-                    }
+                    w::right_cell(ui, NUM_W, |ui| {
+                        ui.label(RichText::new(fmt(it.cantitate, 2)).monospace());
+                    });
+                    w::right_cell(ui, NUM_W, |ui| {
+                        let field = egui::DragValue::new(&mut price)
+                            .speed(1.0)
+                            .range(0.0..=1.0e9)
+                            .custom_formatter(|v, _| if v == 0.0 { "—".into() } else { w::display_num((v * 100.0).round() / 100.0) })
+                            .custom_parser(w::parse_decimal);
+                        if ui.add(field).on_hover_text(t.t("estimate.priceTip")).changed() {
+                            pr.remove(&it.denumire);
+                            pr.insert(it.key.clone(), json!(price));
+                            changed = true;
+                        }
+                    });
                     let v = it.cantitate * price;
                     total += v;
-                    ui.label(RichText::new(fmt(v, 2)).monospace());
+                    if price == 0.0 {
+                        unpriced += 1;
+                    }
+                    w::right_cell(ui, NUM_W, |ui| {
+                        ui.label(RichText::new(if price == 0.0 { "—".into() } else { fmt(v, 2) }).monospace());
+                    });
                     ui.end_row();
                 }
             });
@@ -76,7 +110,14 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(t.t("estimate.total")).strong());
+            if unpriced == q.items.len() {
+                ui.label(RichText::new(format!("— ({})", t.t("estimate.totalMissing"))).color(pl.muted));
+                return;
+            }
             ui.label(RichText::new(format!("{} {}", fmt(total, 2), t.t("estimate.currency"))).monospace().strong().color(pl.accent));
+            if unpriced > 0 {
+                ui.label(RichText::new(t.tf("estimate.unpriced", &[("n", &unpriced.to_string())])).size(12.0).color(pl.warning));
+            }
         });
     });
     if changed {
