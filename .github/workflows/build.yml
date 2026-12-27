@@ -1,7 +1,8 @@
 # Construiește aplicația pentru macOS (.dmg, Apple Silicon) și
 # Windows (.zip cu HidroCalc.exe).
 #
-# - la fiecare push pe main și la pull request rulează doar testele;
+# - la fiecare push pe main: testele, apoi aplicațiile și un Release nou (`v<versiune>-<număr rulare>`);
+# - la pull request rulează doar testele;
 # - pornire manuală: tab-ul Actions → „Build” → „Run workflow” (fișierele apar la Artifacts);
 # - la un tag `v*` (ex. `git tag v0.2.0 && git push origin v0.2.0`) se publică și un Release.
 #
@@ -61,10 +62,7 @@ jobs:
   macos:
     name: macOS (Apple Silicon)
     needs: [test, test-app]
-    # Aplicațiile se construiesc doar la cerere sau la un tag.
-    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    permissions:
-      contents: write
+    if: github.event_name != 'pull_request'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -114,19 +112,10 @@ jobs:
           name: HidroCalc-macos
           path: ${{ env.ARTIFACT }}
 
-      - name: Release
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v3
-        with:
-          files: ${{ env.ARTIFACT }}
-
   windows:
     name: Windows (x64)
     needs: [test, test-app]
-    # Aplicațiile se construiesc doar la cerere sau la un tag.
-    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
-    permissions:
-      contents: write
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -153,8 +142,38 @@ jobs:
           name: HidroCalc-windows
           path: ${{ env.ARTIFACT }}
 
-      - name: Release
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v3
+  # Un singur Release cu ambele aplicații. Dacă GitHub nu are un Mac liber, se publică doar
+  # cea de Windows; la repornirea părții căzute, fișierul de macOS se adaugă la același Release.
+  release:
+    name: Release
+    needs: [macos, windows]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      (needs.macos.result == 'success' || needs.windows.result == 'success')
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          files: ${{ env.ARTIFACT }}
+          pattern: HidroCalc-*
+          path: dist
+          merge-multiple: true
+      - name: Versiune și note
+        run: |
+          VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          TAG="v${VERSION}-${GITHUB_RUN_NUMBER}"
+          [[ "$GITHUB_REF_TYPE" == "tag" ]] && TAG="$GITHUB_REF_NAME"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          # Notele sunt prima secțiune din jurnalul de modificări.
+          awk '/^## /{n++; next} n==1' CHANGELOG.md > note.md
+          ls -l dist
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          name: HidroCalc ${{ env.TAG }}
+          body_path: note.md
+          files: dist/*
+          fail_on_unmatched_files: true

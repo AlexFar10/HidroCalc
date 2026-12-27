@@ -1,6 +1,6 @@
 # Jurnal de modificări
 
-## Nelansat
+## 0.3.0
 
 **Funcții noi**
 - Proiecte: coș cu „Anulează” și recuperare 30 de zile, duplicare, căutare și sortare, proiecte recente în meniu.
@@ -11,7 +11,7 @@
 - Exporturi: Excel (cu formule), EPANET (.inp), raport PDF, planșă A3 cu cartuș, profil longitudinal DXF pe orice traseu.
 - Importuri: trasee din DXF, GeoJSON și Shapefile, orientate dinspre rezervor; rețele EPANET ca proiecte noi.
 - Harta poate veni de la un serviciu de satelit ales de utilizator sau dintr-un fișier MBTiles, fără internet.
-- Fișierele importate au limite de mărime. Testele rulează pe GitHub la fiecare push.
+- Fișierele importate au limite de mărime. La fiecare push pe GitHub rulează testele și se publică un release.
 
 **Calcul**
 - Verificarea rețelei (pașii 8 și 9, memoriu): presiunea la fiecare nod, traseul cel mai dezavantajat și avertismente.

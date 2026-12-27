@@ -32,11 +32,9 @@ Workflow-ul `.github/workflows/build.yml` construiește:
 - **macOS** — `HidroCalc-<versiune>-macos-apple-silicon.dmg` (doar Apple Silicon: M1 și mai noi);
 - **Windows** — `HidroCalc-<versiune>-windows-x64.zip` (`HidroCalc.exe`, cu iconiță).
 
-Pornire: GitHub → **Actions** → **Build** → **Run workflow** (fișierele apar la *Artifacts*), sau un tag:
-
-```bash
-git tag v0.2.0 && git push origin v0.2.0   # publică și un GitHub Release
-```
+La fiecare push pe `main` rulează testele, apoi se construiesc aplicațiile și se publică un
+**Release** nou (`v<versiune>-<număr rulare>`), cu fișierele de macOS și Windows. Versiunea se schimbă
+în `Cargo.toml`, iar notele sunt prima secțiune din `CHANGELOG.md`.
 
 Aplicațiile nu sunt semnate cu certificat: pe macOS, prima deschidere cu clic dreapta → *Deschide*;
 pe Windows, la SmartScreen *Mai multe informații* → *Rulează oricum*.
