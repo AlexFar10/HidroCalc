@@ -1,5 +1,14 @@
 # Jurnal de modificări
 
+## Corecturi după proiectele de probă
+
+- Variante: costul spune câte articole nu au preț, în loc să le socotească gratis.
+- Când calculul nu se poate face (tronsoane în cerc, constante greșite), nu mai rămân în tabel cifrele vechi.
+- „Rețeaua este în regulă” nu mai apare dacă sunt tronsoane cu viteza în afara limitelor.
+- Etichetele tronsoanelor nu se mai suprapun în rețelele mari, nici pe planșa A3, unde nu mai taie conductele.
+- Mesaje corectate la constante și la exportul profilului; rețelele mari încap în previzualizări.
+- Proiecte de probă generate automat, câte unul pe caz (`app/demo.rs`).
+
 ## Interfața nouă (decembrie 2026)
 
 **Interfață**

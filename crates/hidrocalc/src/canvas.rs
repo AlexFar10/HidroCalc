@@ -367,7 +367,10 @@ impl CanvasUi {
             return;
         };
         // Marginea acoperă simbolurile și etichetele, care au dimensiune fixă pe ecran.
-        (self.zoom, self.pan) = fit_view(bb.expand(90.0), inner);
+        let bb = bb.expand(90.0);
+        (self.zoom, _) = fit_view(bb, inner);
+        self.zoom = self.zoom.max(ZOOM_MIN);
+        self.pan = inner.size() / 2.0 - bb.center().to_vec2() * self.zoom;
         self.pan += inner.min - rect.min;
     }
 
@@ -1528,17 +1531,23 @@ impl CanvasUi {
         for el in &level {
             let sel = self.is_selected(&el.id);
             let section = index.get(el);
-            let de = section.map(|s| s.d_std_ext);
             // Tronsoanele cu probleme se colorează în roșu.
             let warn = el.kind == SchemaKind::Tronson && section.is_some_and(|s| self.problems.contains(&s.id));
             let tint = section.filter(|_| el.kind == SchemaKind::Tronson).and_then(|s| self.tints.colors.get(&s.id));
             if let Some(c) = tint {
                 let mut el = el.clone();
                 el.color = Some(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()));
-                draw_element(&painter, cl, &el, sel, de, false, sp, sc, vs, z, mpp);
+                draw_element(&painter, cl, &el, sel, false, sp, sc, vs, z);
             } else {
-                draw_element(&painter, cl, el, sel, de, warn, sp, sc, vs, z, mpp);
+                draw_element(&painter, cl, el, sel, warn, sp, sc, vs, z);
             }
+        }
+        // Etichetele, peste conducte: întâi cele alese, apoi ale tronsoanelor lungi.
+        let mut named: Vec<(&SchemaElement, bool, f64)> = level.iter().filter(|e| e.kind == SchemaKind::Tronson && e.label.is_some()).map(|e| (e, self.is_selected(&e.id), e.path_length())).collect();
+        named.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.total_cmp(&a.2)));
+        let mut placed = Vec::new();
+        for (el, sel, _) in named {
+            draw_label(&painter, cl, el, sp, sc, vs, mpp, sel, index.get(el).map(|s| s.d_std_ext), &mut placed);
         }
 
         // Mânerul de redimensionare al elementului selectat
@@ -1562,7 +1571,7 @@ impl CanvasUi {
         // Previzualizarea tronsonului în desenare
         if let Drag::Draw { start, end } = &self.drag {
             let preview = SchemaElement { kind: SchemaKind::Tronson, x: start.x as f64, y: start.y as f64, x2: Some(end.x as f64), y2: Some(end.y as f64), ..Default::default() };
-            draw_tronson(&painter, cl, &preview, sp, sc, vs, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
+            draw_tronson(&painter, cl, &preview, sp, sc, rgb(0x9CA4AC), false);
             let len = start.distance(*end) as f64 * mpp;
             painter.text(sp(*end) + Vec2::new(10.0, -10.0), Align2::LEFT_BOTTOM, format_dist(len), FontId::proportional(12.0), cl.snap);
         }
@@ -1575,7 +1584,7 @@ impl CanvasUi {
                 let mut preview = SchemaElement { kind: SchemaKind::Tronson, x: first.x as f64, y: first.y as f64, x2: Some(end.x as f64), y2: Some(end.y as f64), ..Default::default() };
                 let bends: Vec<(f64, f64)> = self.poly_pts[1..].iter().map(|q| (q.x as f64, q.y as f64)).collect();
                 preview.set_bends(&bends);
-                draw_tronson(&painter, cl, &preview, sp, sc, vs, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
+                draw_tronson(&painter, cl, &preview, sp, sc, rgb(0x9CA4AC), false);
                 for q in &self.poly_pts {
                     painter.circle_filled(sp(*q), 4.0, cl.snap);
                 }

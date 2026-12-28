@@ -4,7 +4,7 @@
 use crate::calculations::network::NetworkSection;
 use crate::calculations::pressure::{calculate_nodal_pressures, NodePressure, SectionInput};
 use crate::model::ProjectData;
-use crate::pipeline::{simultaneous_fires, ProjectResults};
+use crate::pipeline::{invalid_network_constants, simultaneous_fires, ProjectResults};
 use crate::schema::unconnected_sections;
 use std::collections::HashMap;
 
@@ -123,8 +123,12 @@ fn critical_path(secs: &[NetworkSection], nodes: &[NodeCheck]) -> Option<Critica
 /// Se apelează după `pipeline::compute_network` (folosește pierderile din tronsoane).
 pub fn check_network(p: &ProjectData, res: &ProjectResults) -> NetworkCheck {
     let secs = &p.network_sections;
-    let inputs: Vec<SectionInput> =
-        secs.iter().map(|s| SectionInput { id: s.id.clone(), parent_section_id: s.parent_section_id.clone(), cota_down: s.cota_down, h_tot: (!s.is_oversized()).then_some(s.h_tot) }).collect();
+    // Cu constante greșite pierderile nu există, deci nici presiunile.
+    let solvable = invalid_network_constants(p).is_empty();
+    let inputs: Vec<SectionInput> = secs
+        .iter()
+        .map(|s| SectionInput { id: s.id.clone(), parent_section_id: s.parent_section_id.clone(), cota_down: s.cota_down, h_tot: (solvable && !s.is_oversized()).then_some(s.h_tot) })
+        .collect();
     let reservoir_ready = p.reservoir.hb > 0.0 && p.reservoir.cota_teren != 0.0;
     let nodes: Vec<NodeCheck> = calculate_nodal_pressures(&inputs, res.reservoir.cota_radier)
         .into_iter()

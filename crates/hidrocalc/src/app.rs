@@ -723,10 +723,18 @@ impl HidroApp {
             }
             ExportId::Inp => match &self.net_ui.error {
                 Some(e) => Err(network_ui::error_text(t, e)),
+                None if p.network_sections.is_empty() => Err(t.t("canvas.exportEmptySchema").to_string()),
                 None => epanet::export(p, r, crate::canvas::scale_ratio(p)).map(String::into_bytes).map_err(|names| t.tf("exp.inpUnsized", &[("names", &names.join(", "))])),
             },
             ExportId::DxfProfile => {
+                if let Some(e) = &self.net_ui.error {
+                    return Err(network_ui::error_text(t, e));
+                }
                 let path = crate::estimate::profile_path(p, r, self.net_ui.profile_end.as_deref()).unwrap_or_default();
+                let oversized: Vec<&str> = p.network_sections.iter().filter(|s| s.is_oversized()).map(|s| s.name.as_str()).collect();
+                if path.is_empty() && !oversized.is_empty() {
+                    return Err(t.tf("exp.inpUnsized", &[("names", &oversized.join(", "))]));
+                }
                 profile::export(p, &path, &tr).map(String::into_bytes).ok_or_else(|| t.t("profile.noElevations").to_string())
             }
             _ => Err(t.t("exp.unavailable").to_string()),
@@ -937,5 +945,7 @@ impl eframe::App for HidroApp {
 
 /// Randări fără fereastră ale ecranelor principale (verificare vizuală).
 /// `cargo test -p hidrocalc snapshots -- --nocapture` → PNG-uri în `target/ui-snapshots/`.
+#[cfg(test)]
+mod demo;
 #[cfg(test)]
 mod snapshots;

@@ -34,7 +34,11 @@ pub fn sizing(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st
             return;
         }
         let pl = pal(ui);
-        let (text, color) = if ok { (t.t("sizing.ok"), pl.ok) } else { (t.t("sizing.notOk"), pl.warning) };
+        let (text, color) = match crate::check_ui::velocity_note(t, p) {
+            _ if !ok => (t.t("sizing.notOk").to_string(), pl.warning),
+            Some(note) => (note, pl.warning),
+            None => (t.t("sizing.ok").to_string(), pl.ok),
+        };
         ui.label(RichText::new(text).font(w::medium(16.0)).color(color));
     });
     if p.network_sections.is_empty() {

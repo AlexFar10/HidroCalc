@@ -50,6 +50,17 @@ pub fn messages(t: &I18n, c: &NetworkCheck) -> Vec<(String, bool)> {
     out
 }
 
+/// Câte tronsoane au viteza în afara intervalului recomandat: text de atenționare sau `None`.
+/// Nu oprește proiectul, dar nici nu lasă „totul în regulă” lângă tronsoane semnalate.
+pub fn velocity_note(t: &I18n, p: &ProjectData) -> Option<String> {
+    let n = p.network_sections.iter().filter(|s| hidro_core::calculations::network::velocity_out_of_range(s.v_real)).count();
+    match n {
+        0 => None,
+        1 => Some(t.t("check.velocityOne").to_string()),
+        n => Some(t.tf("check.velocityMany", &[("n", &n.to_string())])),
+    }
+}
+
 fn flow_hint(t: &I18n, extra: f64) -> String {
     t.tf("check.flowLowHint", &[("extra", &fmt(extra, 5))])
 }

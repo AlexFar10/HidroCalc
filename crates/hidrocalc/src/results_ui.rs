@@ -90,7 +90,9 @@ fn summary(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, net: &Net
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 36.0;
                 for k in ["results.okPressures", "results.okVelocities", "results.okFlow", "results.okReservoir"] {
-                    ui.label(RichText::new(format!("✓ {}", t.t(k))).font(w::medium(14.5)).color(pl.ok));
+                    let note = (k == "results.okVelocities").then(|| crate::check_ui::velocity_note(t, p)).flatten();
+                    let color = if note.is_some() { pl.warning } else { pl.ok };
+                    ui.label(RichText::new(note.unwrap_or_else(|| format!("✓ {}", t.t(k)))).font(w::medium(14.5)).color(color));
                 }
             });
         });

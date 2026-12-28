@@ -58,8 +58,9 @@ impl Page<'_> {
         }
     }
 
+    /// Titlul nu rămâne singur în josul paginii: urmează cel puțin antetul unui tabel cu un rând.
     fn heading(&mut self, text: &str) {
-        self.need(24.0);
+        self.need(9.0 + 5.0 + 18.0);
         self.y += 9.0;
         self.d.text(LEFT, self.y, text, Font::Medium, 13.0, Align::Left, ACCENT);
         self.y += 5.0;
