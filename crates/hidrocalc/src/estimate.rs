@@ -89,7 +89,7 @@ pub fn cost_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults)
                             .range(0.0..=1.0e9)
                             .custom_formatter(|v, _| if v == 0.0 { "—".into() } else { w::display_num((v * 100.0).round() / 100.0) })
                             .custom_parser(w::parse_decimal);
-                        if ui.add(field).on_hover_text(t.t("estimate.priceTip")).changed() {
+                        if ui.add_sized([96.0, 32.0], field).on_hover_text(t.t("estimate.priceTip")).changed() {
                             pr.remove(&it.denumire);
                             pr.insert(it.key.clone(), json!(price));
                             changed = true;
@@ -279,7 +279,7 @@ pub fn profile_card(ui: &mut Ui, t: &I18n, p: &ProjectData, r: &ProjectResults, 
             let mut options = vec![(String::new(), t.t("profile.critical").to_string())];
             options.extend(p.network_sections.iter().map(|s| (s.id.clone(), t.tf("profile.upTo", &[("name", &s.name)]))));
             let mut cur = end.clone().unwrap_or_default();
-            if w::combo_input(ui, egui::Id::unique("profile_end"), &mut cur, &options, 240.0) {
+            if w::combo_named(ui, egui::Id::unique("profile_end"), &mut cur, &options, 240.0, t.t("profile.title")) {
                 *end = (!cur.is_empty()).then_some(cur);
             }
             ui.add_enabled_ui(ground.len() == path.len() * 2, |ui| {

@@ -178,11 +178,10 @@ pub fn draw_tiles(painter: &egui::Painter, rect: Rect, view: View, a: &MapAnchor
     if attrib.is_empty() {
         return;
     }
-    let pos = rect.right_top() + Vec2::new(-8.0, 8.0);
-    let galley = painter.layout_no_wrap(attrib, FontId::proportional(10.0), Color32::from_gray(50));
-    let bg = Rect::from_min_size(pos - Vec2::new(galley.size().x, 0.0), galley.size()).expand(3.0);
-    painter.rect_filled(bg, 3.0, Color32::from_white_alpha(210));
-    painter.galley(bg.min + Vec2::splat(3.0), galley, Color32::from_gray(50));
+    let galley = painter.layout_no_wrap(attrib, FontId::proportional(11.0), Color32::from_gray(50));
+    let bg = Rect::from_min_size(rect.center_bottom() - Vec2::new(galley.size().x / 2.0, galley.size().y + 3.0), galley.size()).expand2(Vec2::new(7.0, 3.0));
+    painter.rect_filled(bg, 4.0, Color32::from_white_alpha(220));
+    painter.galley(bg.min + Vec2::new(7.0, 3.0), galley, Color32::from_gray(50));
 }
 
 pub fn draw_topo(painter: &egui::Painter, view: View, a: &MapAnchor, rot: f64, pts: &[TopoPoint]) {
@@ -256,7 +255,7 @@ type SearchHits = Vec<(String, f64, f64)>;
 
 #[derive(Default)]
 pub struct MapWindow {
-    pub open: bool,
+    open: bool,
     /// Sursa hărții (setare a aplicației, nu a proiectului).
     pub source: MapSource,
     /// Adresa în curs de editare; se aplică la „Folosește”.
@@ -266,6 +265,8 @@ pub struct MapWindow {
     lng: String,
     error: Option<String>,
     results: SearchHits,
+    /// S-a căutat ceva (ca să se poată spune că nu s-a găsit).
+    searched: bool,
     search: Option<Receiver<Result<SearchHits, String>>>,
     reverse: Option<Receiver<Option<Value>>>,
     crs: Option<Crs>,
@@ -275,7 +276,7 @@ pub struct MapWindow {
 }
 
 impl MapWindow {
-    pub fn open_for(&mut self, p: &ProjectData) {
+    fn open_for(&mut self, p: &ProjectData) {
         self.open = true;
         if let Some(a) = anchor(p) {
             self.lat = format!("{:.6}", a.lat);
@@ -304,10 +305,10 @@ impl MapWindow {
         }
     }
 
-    /// Panoul hărții, afișat în bara laterală (în locul ferestrei plutitoare).
+    /// Panoul hărții, deschis din butonul „Hartă”.
     pub fn panel(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
         if !self.open {
-            return;
+            self.open_for(p);
         }
         let Some((center, live)) = self.view else { return };
         ui.add_space(6.0);
@@ -319,6 +320,64 @@ impl MapWindow {
             w::fold(ui, "fold_topo", t.t("topo.title"), !topo_points(p).is_empty(), |ui| self.topo_section(ui, t, p));
         }
         ui.add_space(8.0);
+    }
+
+    /// Caută pe hartă textul din `query`.
+    fn start_search(&mut self, ctx: &egui::Context) {
+        let q = url_encode(self.query.trim());
+        self.results.clear();
+        self.error = None;
+        self.searched = true;
+        self.search = Some(spawn(ctx, move || {
+            let d = get_json(&format!("https://nominatim.openstreetmap.org/search?q={q}&format=json&limit=5&addressdetails=0"))?;
+            Ok(d.as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|r| {
+                            let lat = r.get("lat")?.as_str()?.parse().ok()?;
+                            let lon = r.get("lon")?.as_str()?.parse().ok()?;
+                            Some((r.get("display_name")?.as_str()?.to_string(), lat, lon))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default())
+        }));
+    }
+
+    /// Pune harta în proiect, cu punctul ales în `center` (coordonate de desen).
+    fn set_anchor(&mut self, ctx: &egui::Context, p: &mut ProjectData, lat: f64, lng: f64, center: (f64, f64)) {
+        let sr = crate::canvas::scale_ratio(p);
+        p.network_canvas_settings.map_anchor = Some(MapAnchor { lat, lng, world_x: center.0, world_y: center.1, tile_zoom: compute_tile_zoom(lat, sr) });
+        set(p, "mapLocationInfo", Value::Null);
+        self.error = None;
+        self.reverse = Some(spawn(ctx, move || reverse_geocode(lat, lng)));
+    }
+
+    /// Căutarea localității proiectului; locul ales devine harta rețelei.
+    pub fn place_search(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, center: (f64, f64)) {
+        let pl = pal(ui);
+        let name = p.general.locality.trim().to_string();
+        if self.search.is_some() {
+            ui.spinner();
+        } else if name.chars().count() >= 2 && self.results.is_empty() && w::primary_button(ui, &t.tf("step1.findPlace", &[("name", &name)])).clicked() {
+            self.query = [name.as_str(), p.general.county.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+            self.start_search(ui.ctx());
+        }
+        if let Some(e) = &self.error {
+            ui.add(egui::Label::new(RichText::new(e).size(13.0).color(pl.danger)).wrap());
+        } else if self.searched && self.search.is_none() && self.results.is_empty() {
+            ui.label(RichText::new(t.t("step1.mapNone")).size(14.0).color(pl.warning));
+        }
+        if !self.results.is_empty() {
+            ui.label(RichText::new(t.t("step1.mapPick")).size(14.0).color(pl.muted));
+        }
+        let picked =
+            self.results.iter().find(|(name, ..)| ui.add(egui::Button::new(RichText::new(name).size(13.5).color(pl.ink)).wrap().min_size(egui::vec2(ui.available_width(), 0.0))).clicked()).cloned();
+        if let Some((_, lat, lng)) = picked {
+            self.results.clear();
+            self.searched = false;
+            self.set_anchor(ui.ctx(), p, lat, lng, center);
+        }
     }
 
     fn anchor_section(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, center: (f64, f64)) {
@@ -333,23 +392,7 @@ impl MapWindow {
             }
         });
         if go && self.query.trim().len() >= 2 {
-            let q = url_encode(self.query.trim());
-            self.results.clear();
-            self.error = None;
-            self.search = Some(spawn(ui.ctx(), move || {
-                let d = get_json(&format!("https://nominatim.openstreetmap.org/search?q={q}&format=json&limit=5&addressdetails=0"))?;
-                Ok(d.as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|r| {
-                                let lat = r.get("lat")?.as_str()?.parse().ok()?;
-                                let lon = r.get("lon")?.as_str()?.parse().ok()?;
-                                Some((r.get("display_name")?.as_str()?.to_string(), lat, lon))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default())
-            }));
+            self.start_search(ui.ctx());
         }
         if self.search.is_some() {
             ui.add_space(4.0);
@@ -383,12 +426,7 @@ impl MapWindow {
         if ui.add_sized(full, egui::Button::new(RichText::new(t.t("native.mapConfirm")).color(pl.accent_fg)).fill(pl.accent).stroke(egui::Stroke::NONE)).clicked() {
             match (w::parse_decimal(&self.lat), w::parse_decimal(&self.lng)) {
                 (Some(lat), Some(lng)) if lat.abs() <= 90.0 && lng.abs() <= 180.0 => {
-                    let sr = crate::canvas::scale_ratio(p);
-                    let a = MapAnchor { lat, lng, world_x: center.0, world_y: center.1, tile_zoom: compute_tile_zoom(lat, sr) };
-                    p.network_canvas_settings.map_anchor = Some(a);
-                    set(p, "mapLocationInfo", Value::Null);
-                    self.error = None;
-                    self.reverse = Some(spawn(ui.ctx(), move || reverse_geocode(lat, lng)));
+                    self.set_anchor(ui.ctx(), p, lat, lng, center);
                 }
                 _ => self.error = Some(t.t("native.invalidCoords").to_string()),
             }
@@ -483,7 +521,7 @@ impl MapWindow {
         ui.horizontal(|ui| {
             ui.label(RichText::new(t.t("native.mapRotation")).size(12.5).color(pl.ink2));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(unlocked, egui::Button::new(RichText::new(t.t("canvas.resetRotation")).size(12.0)).small()).clicked() {
+                if ui.add_enabled(unlocked, egui::Button::new(RichText::new(t.t("canvas.resetRotation")).size(13.0)).small()).clicked() {
                     set(p, "mapRotation", json!(0.0));
                 }
             });
@@ -552,7 +590,7 @@ impl MapWindow {
         }
     }
 
-    fn import_topo(&mut self, t: &I18n, p: &mut ProjectData) {
+    pub fn import_topo(&mut self, t: &I18n, p: &mut ProjectData) {
         let Some(path) = rfd::FileDialog::new().add_filter("Topo", &["csv", "txt", "gpx", "kml"]).pick_file() else { return };
         let text = match std::fs::read(&path) {
             Ok(b) => String::from_utf8_lossy(&b).into_owned(),
@@ -576,28 +614,6 @@ impl MapWindow {
         p.network_canvas_settings.topo_points = pts;
         self.notice = Some(t.tf("native.topoImported", &[("n", &(res.points.len() - duplicates).to_string()), ("noz", &res.skipped_no_z.to_string()), ("bad", &res.skipped_invalid.to_string())]));
     }
-}
-
-/// Bara de informații de sub canvas (localitate, coordonate, scară).
-pub fn info_bar(ui: &mut Ui, t: &I18n, p: &ProjectData) {
-    let Some(a) = anchor(p) else { return };
-    let pl = pal(ui);
-    ui.horizontal_wrapped(|ui| {
-        if let Some(info) = p.network_canvas_settings.get("mapLocationInfo") {
-            for (k, key) in [("locality", "step8.localityLabel"), ("county", "step8.countyLabel")] {
-                if let Some(v) = info.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                    ui.label(RichText::new(format!("{}:", t.t(key))).size(12.0).color(pl.muted));
-                    ui.label(RichText::new(v).size(12.0).strong());
-                }
-            }
-            if let Some(c) = info.get("country").and_then(Value::as_str) {
-                ui.label(RichText::new(c).size(12.0).color(pl.muted));
-            }
-        } else {
-            ui.label(RichText::new(t.t("step8.loadingLocation")).size(12.0).italics().color(pl.muted));
-        }
-        ui.label(RichText::new(format!("{:.6}°N  {:.6}°E", a.lat, a.lng)).monospace().size(12.0).color(pl.muted));
-    });
 }
 
 #[cfg(test)]

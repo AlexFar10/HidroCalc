@@ -1,13 +1,12 @@
-//! Grafice simple desenate direct cu egui (bare, bare stivuite, puncte),
-//! echivalentele graficelor Recharts din pasul 9.
+//! Grafice simple desenate direct cu egui (bare, bare stivuite, puncte, profiluri).
 
 use crate::widgets::{fmt, pal};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
-pub const CYAN: Color32 = Color32::from_rgb(0x6B, 0x8B, 0xA4);
-pub const AMBER: Color32 = Color32::from_rgb(0xB8, 0x9B, 0x6A);
-pub const GREEN: Color32 = Color32::from_rgb(0x7A, 0x9A, 0x86);
-pub const RED: Color32 = Color32::from_rgb(0xB5, 0x7B, 0x75);
+pub const CYAN: Color32 = Color32::from_rgb(0x3F, 0x8F, 0xC9);
+pub const AMBER: Color32 = Color32::from_rgb(0xD9, 0xA0, 0x4A);
+pub const GREEN: Color32 = Color32::from_rgb(0x6F, 0xA9, 0x8C);
+pub const RED: Color32 = Color32::from_rgb(0xC8, 0x5F, 0x55);
 
 /// Valoare „rotundă” ≥ v pentru capătul axei Y.
 fn nice_max(v: f64) -> f64 {
@@ -149,4 +148,68 @@ pub fn profile(ui: &mut Ui, ground: &[(f64, f64)], depth: f64, ground_name: &str
         painter.line_segment([Pos2::new(r.left() - 22.0, y), Pos2::new(r.left() - 6.0, y)], Stroke::new(3.0, color));
         at.x = r.left() - 38.0;
     }
+}
+
+/// Un tronson de pe traseul profilului de presiune.
+pub struct PressureLeg {
+    pub name: String,
+    pub length: f64,
+    /// Cota terenului la capete.
+    pub ground: (f64, f64),
+    /// Cota piezometrică la capătul aval.
+    pub head: f64,
+    pub pressure: f64,
+    pub low: bool,
+}
+
+/// Traseul de la rezervor: terenul, conducta îngropată și nivelul presiunii deasupra lor.
+pub fn pressure_profile(ui: &mut Ui, start_head: f64, depth: f64, legs: &[PressureLeg], texts: [&str; 2], height: f32) {
+    let p = pal(ui);
+    let a = crate::theme::art(ui.ctx());
+    let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), height), Sense::hover());
+    let r = resp.rect;
+    let total: f64 = legs.iter().map(|l| l.length).sum::<f64>().max(1e-9);
+    let all = || legs.iter().flat_map(|l| [l.ground.0, l.ground.1, l.head]).chain([start_head]);
+    let (lo, hi) = (all().fold(f64::MAX, f64::min), all().fold(f64::MIN, f64::max));
+    let span = (hi - lo).max(5.0);
+    let (lo, hi) = (lo - span * 0.35, hi + span * 0.12);
+    let plot = Rect::from_min_max(r.min + Vec2::new(12.0, 6.0), r.max - Vec2::new(24.0, 26.0));
+    let at = |x: f64, z: f64| Pos2::new(plot.left() + (x / total) as f32 * plot.width(), plot.bottom() - ((z - lo) / (hi - lo)) as f32 * plot.height());
+
+    let (mut x, mut ground, mut head) = (0.0, Vec::new(), vec![at(0.0, start_head)]);
+    let mut ends = Vec::new();
+    for l in legs {
+        ground.push((x, l.ground.0));
+        x += l.length;
+        ground.push((x, l.ground.1));
+        head.push(at(x, l.head));
+        ends.push((x, l));
+    }
+    // Terenul umplut, pe fâșii (forma poate fi concavă).
+    for w in ground.windows(2) {
+        let quad = vec![at(w[0].0, w[0].1), at(w[1].0, w[1].1), at(w[1].0, lo), at(w[0].0, lo)];
+        painter.add(egui::Shape::convex_polygon(quad, a.earth, Stroke::NONE));
+    }
+    let dy = (span * 0.02).max(depth);
+    painter.add(egui::Shape::line(ground.iter().map(|g| at(g.0, g.1 - dy)).collect(), Stroke::new(4.0, a.water)));
+    painter.extend(egui::Shape::dashed_line(&head, Stroke::new(2.5, p.accent), 9.0, 6.0));
+    // Pe trasee cu multe tronsoane se scriu doar valorile care încap.
+    let mut free = f32::MIN;
+    for (i, (x, l)) in ends.iter().enumerate() {
+        let (top, bottom) = (at(*x, l.head), at(*x, l.ground.1));
+        let last = i + 1 == ends.len();
+        painter.extend(egui::Shape::dashed_line(&[top, bottom], Stroke::new(1.2, p.accent), 3.0, 4.0));
+        painter.circle_filled(top, 4.5, p.accent);
+        if top.x - free < 96.0 && !last {
+            continue;
+        }
+        let color = if l.low { p.warning } else { p.ink };
+        painter.text(top.lerp(bottom, 0.45) - Vec2::new(9.0, 0.0), Align2::RIGHT_CENTER, format!("{} mH₂O", fmt(l.pressure, 1)), crate::widgets::medium(15.0), color);
+        let align = if last { Align2::RIGHT_TOP } else { Align2::CENTER_TOP };
+        painter.text(Pos2::new(top.x + if last { 20.0 } else { 0.0 }, plot.bottom() + 6.0), align, format!("{} · {} m", l.name, fmt(*x, 0)), FontId::proportional(13.0), p.muted);
+        free = top.x;
+    }
+    let mid = head[0].lerp(head[1], 0.5);
+    painter.text(Pos2::new((mid.x).max(plot.left() + 70.0), mid.y - 10.0), Align2::CENTER_BOTTOM, texts[0], FontId::proportional(14.0), p.ink2);
+    painter.text(Pos2::new(plot.center().x, plot.bottom() - 10.0), Align2::CENTER_BOTTOM, texts[1], FontId::proportional(14.0), p.ink);
 }

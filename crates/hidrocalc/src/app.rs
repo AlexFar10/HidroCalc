@@ -10,18 +10,19 @@ use crate::widgets::{self, pal};
 use eframe::egui::{self, Align, CornerRadius, Layout, Margin, RichText, Stroke};
 use hidro_core::model::ProjectData;
 use hidro_core::pipeline::{self, ProjectResults};
-use hidro_core::progress::{display_results, step_states, StepState};
+use hidro_core::progress::{display_results, step_states, StepState, RESULTS, ROUTE, STEPS};
 use std::time::{Duration, Instant};
 
 mod data_ui;
 mod home;
 mod import_ui;
+mod shell;
 
 /// Scurtături globale de tastatură (⌘ pe macOS, Ctrl în rest).
-const SC_SIDEBAR: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::B);
 const SC_PREV: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::OpenBracket);
 const SC_NEXT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::CloseBracket);
 const SC_HELP: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::F1);
+/// Tastele 1–9: primii nouă pași (⌘0 rămâne la mărimea implicită a interfeței).
 const NUM_KEYS: [egui::Key; 9] = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6, egui::Key::Num7, egui::Key::Num8, egui::Key::Num9];
 
 /// Textul unei scurtături pentru afișare („Ctrl+]”, „⌘B”, „F1”), cu parantezele drepte scrise ca atare.
@@ -38,36 +39,10 @@ fn shortcut_text(ctx: &egui::Context, sc: &egui::KeyboardShortcut) -> String {
     }
 }
 
-/// Comutatorul de limbă, ca cel de temă: un buton care arată limba la care treci (EN când ești pe RO).
-fn lang_switch(ui: &mut egui::Ui, s: &mut Settings) {
-    let (target, tip) = if s.lang == Lang::Ro { ("EN", "Switch to English") } else { ("RO", "Treci la română") };
-    if widgets::icon_button(ui, tip, |p, r, col, _bg| {
-        p.text(r.center(), egui::Align2::CENTER_CENTER, target, egui::FontId::proportional(13.0), col);
-    })
-    .clicked()
-    {
-        s.lang = if s.lang == Lang::Ro { Lang::En } else { Lang::Ro };
-    }
-}
-
-/// Acțiuni din panoul de proiect al barei laterale, executate după desenare.
-enum Act {
-    Home,
-    New,
-    Import,
-    Open(String),
-    History,
-}
-
-/// Înălțimea benzii de sus (logo + bara de meniuri); aceeași în bara laterală și în cea de sus.
-const BAR_H: f32 = 72.0;
-/// Rândul de sus al barei: logo-ul, butoanele și cercurile pașilor stau pe mijlocul lui, iar
-/// numele pașilor vin dedesubt.
-const BAR_ROW_H: f32 = 58.0;
-/// Lățimea barei laterale.
-const SIDEBAR_W: f32 = 270.0;
-/// Locul rezervat în bara de sus pentru „Salvat / Se salvează…”.
-const SAVE_STATE_W: f32 = 100.0;
+/// Locul barei de derulare, luat din marginea dreaptă a paginii.
+const SCROLL_W: f32 = 14.0;
+/// Marginea de sus și de jos a paginilor.
+const PAGE_PAD: f32 = 22.0;
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Intervalul minim dintre două comparări ale proiectului cu varianta salvată.
 const DIRTY_CHECK: Duration = Duration::from_millis(150);
@@ -81,8 +56,6 @@ const LEAVE_CONFIRM: Duration = Duration::from_secs(15);
 pub struct Settings {
     pub lang: Lang,
     pub dark: bool,
-    /// Bara laterală e ascunsă.
-    pub sidebar_closed: bool,
     /// Contrast ridicat (paleta AAA).
     pub high_contrast: bool,
     /// Fără animații.
@@ -93,23 +66,17 @@ pub struct Settings {
     pub map_source: crate::tiles::MapSource,
 }
 
-/// O captură de imagine în curs (planul 2D sau vederea 3D).
-struct ExportCap {
-    id: ExportId,
-    frames: u32,
-    requested: bool,
-    started: Instant,
-}
+type ExportWork = (ExportId, std::sync::mpsc::Receiver<Result<Vec<u8>, String>>);
 
-/// Un export în desfășurare: coada, rezultatele și locul de revenire (pas, mod 2D/3D).
+/// Un export în desfășurare: coada și rezultatele.
 struct ExportJob {
     /// Folderul ales (export multiplu); `None` = dialog „Salvează ca” pentru fiecare fișier.
     folder: Option<std::path::PathBuf>,
     queue: std::collections::VecDeque<ExportId>,
     ok: Vec<std::path::PathBuf>,
     errs: Vec<String>,
-    cap: Option<ExportCap>,
-    restore: (u32, bool),
+    /// Fișierul care se pregătește pe alt fir de execuție.
+    work: Option<ExportWork>,
 }
 
 /// Ce se poate anula din mesajul care anunță o acțiune.
@@ -437,7 +404,7 @@ impl HidroApp {
     fn logo_id(&mut self, ctx: &egui::Context) -> egui::TextureId {
         if self.logo.is_none() {
             let img =
-                image::load_from_memory_with_format(include_bytes!("../../../assets/icons/icon.png"), image::ImageFormat::Png).map(|i| i.to_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+                image::load_from_memory_with_format(include_bytes!("../../../assets/icons/logo.png"), image::ImageFormat::Png).map(|i| i.to_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
             let size = [img.width() as usize, img.height() as usize];
             let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
             self.logo = Some(ctx.load_texture("logo", color, egui::TextureOptions::LINEAR));
@@ -445,200 +412,7 @@ impl HidroApp {
         self.logo.as_ref().map(|t| t.id()).unwrap_or_default()
     }
 
-    /// Starea salvării; `true` la click (salvare imediată).
-    fn save_state(&self, ui: &mut egui::Ui) -> bool {
-        let p = pal(ui);
-        let (key, color) = if self.db.is_none() || self.save_error.is_some() {
-            ("app.saveStateFailed", p.danger)
-        } else if self.dirty_since.is_some() {
-            ("app.saveStateSaving", p.muted)
-        } else {
-            ("app.saveStateSaved", p.muted)
-        };
-        let label = egui::Label::new(RichText::new(self.t.t(key)).size(12.0).color(color)).sense(egui::Sense::click());
-        ui.add(label).on_hover_text(self.t.t("exp.saveDesc")).clicked()
-    }
-
-    fn save_now(&mut self) {
-        if self.flush() {
-            self.toast(format!("{} ✓", self.t.t("exp.saveBtn")), false);
-        } else {
-            self.toast(self.t.t("app.saveStateFailed"), true);
-        }
-    }
-
-    /// Bara de sus a unui proiect: logo, pașii și navigarea Înapoi / Următorul.
-    /// Întoarce dreptunghiul ocupat.
-    fn app_bar(&mut self, ui: &mut egui::Ui, with_logo: bool) -> egui::Rect {
-        let p = pal(ui);
-        let logo = self.logo_id(ui.ctx());
-        let mut go: Option<u32> = None;
-        let mut toggle_sidebar = false;
-        let mut go_home = false;
-        let mut skip = false;
-        let mut save = false;
-        let closed = !self.sidebar_visible();
-        let step = self.project.as_ref().map_or(0, |p| p.current_step);
-        let names = self.t.list("steps.names");
-        let states = match (&self.project, &self.results) {
-            (Some(p), Some(r)) => step_states(p, r, self.net_ui.error.is_none(), crate::canvas::scale_ratio(p)),
-            _ => [StepState::Empty; 9],
-        };
-        let issues = match (&self.project, &self.results) {
-            (Some(p), Some(r)) if states.contains(&StepState::Warning) => {
-                let error = self.net_ui.error.as_ref().map(|e| network_ui::error_text(&self.t, e));
-                crate::check_ui::open_issues(&self.t, p, r, error)
-            }
-            _ => Vec::new(),
-        };
-        let resp = egui::Panel::top("appbar").frame(egui::Frame::new().fill(p.panel).inner_margin(Margin::symmetric(16, 0))).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let edges = ui.max_rect().x_range();
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), BAR_ROW_H), Layout::left_to_right(Align::Center), |ui| {
-                ui.set_min_height(BAR_ROW_H);
-                ui.spacing_mut().button_padding = egui::vec2(10.0, 5.0);
-                ui.spacing_mut().interact_size.y = 28.0;
-                // „Sari la conținut”: primul element la Tab; devine vizibil doar când are focus.
-                let r = ui.interact(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(1.0, 1.0)), egui::Id::NULL.with("skip_link"), egui::Sense::click());
-                widgets::describe(&r, egui::Role::Button, self.t.t("a11y.skip"));
-                if r.has_focus() {
-                    egui::Area::new(egui::Id::NULL.with("skip_link_area")).order(egui::Order::Foreground).fixed_pos(egui::pos2(12.0, 14.0)).show(ui.ctx(), |ui| {
-                        egui::Frame::new().fill(p.accent).corner_radius(CornerRadius::same(8)).inner_margin(Margin::symmetric(12, 6)).show(ui, |ui| {
-                            ui.label(RichText::new(self.t.t("a11y.skip")).color(p.accent_fg));
-                        });
-                    });
-                }
-                if r.clicked() {
-                    skip = true;
-                }
-                if !closed {
-                    // Logo + titlu în colțul stânga-sus, deasupra barei laterale; click = pagina de start.
-                    let head = ui.allocate_ui_with_layout(egui::vec2(SIDEBAR_W - 16.0 - 8.0, BAR_ROW_H), Layout::left_to_right(Align::Center), |ui| {
-                        ui.set_min_size(egui::vec2(SIDEBAR_W - 16.0 - 8.0, BAR_ROW_H));
-                        ui.add(egui::Image::new((logo, egui::vec2(24.0, 24.0))));
-                        widgets::wordmark(ui, 18.0);
-                    });
-                    let click = ui.interact(head.response.rect, egui::Id::NULL.with("logo_home"), egui::Sense::click());
-                    widgets::describe(&click, egui::Role::Button, self.t.t("nav.home"));
-                    if click.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if click.clicked() {
-                        go_home = true;
-                    }
-                    ui.add_space(8.0);
-                }
-                let tip = format!("{} ({})", self.t.t(if closed { "nav.showSidebar" } else { "nav.hideSidebar" }), shortcut_text(ui.ctx(), &SC_SIDEBAR));
-                if widgets::icon_button(ui, &tip, |p, r, col, _bg| {
-                    let body = r.shrink2(egui::vec2(9.0, 8.0));
-                    p.rect_stroke(body, 2.0, Stroke::new(1.4, col), egui::StrokeKind::Middle);
-                    let split = body.left() + body.width() * 0.38;
-                    p.line_segment([egui::pos2(split, body.top()), egui::pos2(split, body.bottom())], Stroke::new(1.4, col));
-                    if !closed {
-                        p.rect_filled(egui::Rect::from_min_max(body.min + egui::vec2(1.0, 1.0), egui::pos2(split, body.max.y - 1.0)), 0.0, col.gamma_multiply(0.5));
-                    }
-                })
-                .clicked()
-                {
-                    toggle_sidebar = true;
-                }
-                ui.add_space(8.0);
-                if with_logo {
-                    ui.add(egui::Image::new((logo, egui::vec2(24.0, 24.0))));
-                    widgets::wordmark(ui, 18.0);
-                    ui.add_space(14.0);
-                }
-                // Înapoi · pașii · Următorul: săgețile încadrează lista.
-                let arrow = |ui: &mut egui::Ui, text: &str, tip: String, enabled: bool| -> bool {
-                    ui.add_enabled_ui(enabled, |ui| {
-                        ui.add_sized(
-                            [32.0, 28.0],
-                            egui::Button::new(RichText::new(text).size(14.0).color(p.ink)).fill(p.panel2).stroke(Stroke::new(1.0, p.border)).corner_radius(egui::CornerRadius::same(8)),
-                        )
-                        .on_hover_text(tip)
-                        .clicked()
-                    })
-                    .inner
-                };
-                // Grupul stă centrat pe zona de conținut, cât îi permite butonul din stânga. Când
-                // numele nu încap, se vede doar cel al pasului curent.
-                const ARROW_W: f32 = 40.0;
-                let failed = self.db.is_none() || self.save_error.is_some();
-                let warn_w = if failed && closed { SAVE_STATE_W } else { 0.0 };
-                let free = (ui.available_width() - warn_w).max(0.0);
-                let col_for = |w: f32| ((w - 2.0 * ARROW_W) / names.len() as f32).clamp(36.0, 116.0);
-                let left = ui.cursor().left();
-                let content_left = edges.min - 16.0 + if closed { 0.0 } else { SIDEBAR_W };
-                let center = (content_left + edges.max + 16.0) / 2.0;
-                let all_names = widgets::step_name_width(ui, names) <= col_for(free);
-                // Fără nume, pașii se strâng cât să rămână loc egal în ambele părți.
-                let col = col_for(if all_names { free } else { free.min(2.0 * (center - left)) });
-                let group = 2.0 * ARROW_W + col * names.len() as f32;
-                let start = center - group / 2.0 - left;
-                ui.add_space(start.min(free - group).max(0.0));
-                ui.spacing_mut().item_spacing.x = 0.0;
-                if arrow(ui, "←", format!("{} ({})", self.t.t("common.back").trim_start_matches("← "), shortcut_text(ui.ctx(), &SC_PREV)), step > 1) {
-                    go = Some(step - 1);
-                }
-                ui.add_space(ARROW_W - 32.0);
-                for (i, name) in names.iter().enumerate() {
-                    let n = i as u32 + 1;
-                    let key = match states[i] {
-                        StepState::Empty => "steps.empty",
-                        StepState::Done => "steps.done",
-                        StepState::Warning => "steps.warning",
-                    };
-                    let mut label = format!("{n}. {name} · {}", self.t.t(key));
-                    if let Some((_, why, _)) = issues.iter().find(|x| x.0 == n) {
-                        label = format!("{label} — {why}");
-                    }
-                    let tab = widgets::StepTab { n: i + 1, name: (all_names || n == step).then_some(*name), label: &label, state: states[i], selected: n == step, last: i + 1 == names.len() };
-                    if widgets::step_tab(ui, egui::vec2(col, 58.0), &tab).clicked() {
-                        go = Some(n);
-                    }
-                }
-                ui.add_space(ARROW_W - 32.0);
-                if arrow(ui, "→", format!("{} ({})", self.t.t("nav.stepNext").trim_end_matches(" →"), shortcut_text(ui.ctx(), &SC_NEXT)), step < 9) {
-                    go = Some(step + 1);
-                }
-                // Starea salvării e în bara laterală; când aceasta e ascunsă, aici apare doar eroarea.
-                if warn_w > 0.0 {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| save |= self.save_state(ui));
-                }
-            });
-            ui.add_space(BAR_H - BAR_ROW_H);
-        });
-        let r = resp.response.rect;
-        if let (Some(g), Some(project)) = (go, &mut self.project) {
-            project.current_step = g;
-        }
-        if toggle_sidebar {
-            self.toggle_sidebar(ui.ctx());
-        }
-        if skip {
-            self.focus_content = true;
-        }
-        if save {
-            self.save_now();
-        }
-        if go_home {
-            self.close_project();
-        }
-        r
-    }
-
-    /// Bara laterală e vizibilă (preferința din setări).
-    fn sidebar_visible(&self) -> bool {
-        !self.settings.sidebar_closed
-    }
-
-    fn toggle_sidebar(&mut self, ctx: &egui::Context) {
-        let mut s = self.settings.clone();
-        s.sidebar_closed = !s.sidebar_closed;
-        self.set_settings(ctx, s);
-    }
-
-    /// Scurtături globale: pași, bara laterală, ajutor. Se consumă înainte de desenare.
+    /// Scurtături globale: pași, ajutor. Se consumă înainte de desenare.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.input_mut(|i| i.consume_shortcut(&SC_HELP)) {
             self.show_help = !self.show_help;
@@ -646,15 +420,12 @@ impl HidroApp {
         if self.project.is_none() {
             return;
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&SC_SIDEBAR)) {
-            self.toggle_sidebar(ctx);
-        }
         let mut go: Option<u32> = None;
         let step = self.project.as_ref().map_or(1, |p| p.current_step);
         if ctx.input_mut(|i| i.consume_shortcut(&SC_PREV)) && step > 1 {
             go = Some(step - 1);
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&SC_NEXT)) && step < 9 {
+        if ctx.input_mut(|i| i.consume_shortcut(&SC_NEXT)) && step < STEPS as u32 {
             go = Some(step + 1);
         }
         for (n, key) in NUM_KEYS.iter().enumerate() {
@@ -684,7 +455,7 @@ impl HidroApp {
         );
     }
 
-    /// Fereastra „Ajutor și accesibilitate” (F1 sau butonul „?” din bara laterală).
+    /// Fereastra „Ajutor și accesibilitate” (F1 sau butonul „?”).
     fn help_window(&mut self, ctx: &egui::Context) {
         if !self.show_help {
             return;
@@ -704,7 +475,6 @@ impl HidroApp {
                     (v(&["Enter", "Space"]), t.t("help.activate").to_string()),
                     (vec![sc(&SC_PREV), sc(&SC_NEXT)], format!("{} / {}", t.t("help.prev"), t.t("help.next"))),
                     (vec![cmd("1…9")], t.t("help.jump").to_string()),
-                    (vec![sc(&SC_SIDEBAR)], t.t("help.sidebar").to_string()),
                     (vec![sc(&SC_HELP)], t.t("help.help").to_string()),
                 ],
             ),
@@ -808,159 +578,6 @@ impl HidroApp {
         self.show_help = open;
     }
 
-    /// Limba și tema, fixate jos în bara laterală.
-    fn sidebar_settings(&mut self, ui: &mut egui::Ui) {
-        let p = pal(ui);
-        let mut s = self.settings.clone();
-        egui::Panel::bottom("sidebar_settings").frame(egui::Frame::new().fill(p.panel).inner_margin(Margin::symmetric(0, 12))).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                lang_switch(ui, &mut s);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let tip = if s.dark { self.t.t("nav.switchToLight") } else { self.t.t("nav.switchToDark") };
-                    let help_tip = format!("{} ({})", self.t.t("help.title"), shortcut_text(ui.ctx(), &SC_HELP));
-                    if widgets::icon_button(ui, &help_tip, |p, r, col, _bg| {
-                        p.text(r.center(), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(15.0), col);
-                    })
-                    .clicked()
-                    {
-                        self.show_help = !self.show_help;
-                    }
-                    let dark = s.dark;
-                    if widgets::icon_button(ui, tip, |pt, r, col, bg| widgets::paint_theme_icon(pt, r, col, bg, dark)).clicked() {
-                        s.dark = !s.dark;
-                    }
-                });
-            });
-        });
-        if s != self.settings {
-            self.set_settings(ui.ctx(), s);
-        }
-    }
-
-    fn sidebar(&mut self, ui: &mut egui::Ui) {
-        let p = pal(ui);
-        if self.project.is_none() {
-            return;
-        }
-        let mut act: Option<Act> = None;
-        ui.add_space(22.0);
-        let mut save = false;
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 16.0), Layout::left_to_right(Align::Center), |ui| {
-            ui.label(RichText::new(self.t.t("nav.menuProject").to_uppercase()).size(12.0).strong().color(p.muted));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| save = self.save_state(ui));
-        });
-        if save {
-            self.save_now();
-        }
-        let Some(project) = &mut self.project else { return };
-        ui.add_space(2.0);
-        let title = if project.general.name.is_empty() { self.t.t("common.newProject") } else { project.general.name.as_str() };
-        ui.add(egui::Label::new(RichText::new(title).size(15.0).color(p.ink)).wrap());
-        if !project.general.locality.is_empty() {
-            ui.label(RichText::new(&project.general.locality).size(12.0).color(p.muted));
-        }
-        ui.add_space(10.0);
-        ui.spacing_mut().button_padding = egui::vec2(10.0, 5.0);
-        let styled = |text: String| egui::Button::new(RichText::new(text).size(13.0).color(p.ink)).fill(p.panel2).stroke(Stroke::new(1.0, p.border_strong)).corner_radius(CornerRadius::same(8));
-        // Acasă + selectarea altui proiect.
-        let half = egui::vec2((ui.available_width() - 4.0) / 2.0, 28.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if ui.add(styled(format!("⌂  {}", self.t.t("nav.home"))).min_size(half)).clicked() {
-                act = Some(Act::Home);
-            }
-            let cur_id = project.id.clone();
-            egui::containers::menu::MenuButton::from_button(styled(format!("{}  ▾", self.t.t("nav.projects"))).min_size(half)).ui(ui, |ui| {
-                ui.set_min_width(220.0);
-                if ui.button(self.t.t("home.newProject")).clicked() {
-                    act = Some(Act::New);
-                    ui.close();
-                }
-                if ui.button(self.t.t("home.importProject")).clicked() {
-                    act = Some(Act::Import);
-                    ui.close();
-                }
-                if !self.projects.is_empty() {
-                    ui.separator();
-                }
-                for e in self.projects.iter().take(data_ui::RECENT) {
-                    let name = if e.id == cur_id { project.general.name.clone() } else { e.name.clone() };
-                    let name = if name.is_empty() { self.t.t("common.newProject").to_string() } else { name };
-                    let txt = if e.id == cur_id { RichText::new(name).color(p.accent) } else { RichText::new(name) };
-                    if ui.add(egui::Button::new(txt).frame(false)).clicked() && e.id != cur_id {
-                        act = Some(Act::Open(e.id.clone()));
-                        ui.close();
-                    }
-                }
-                if self.projects.len() > data_ui::RECENT {
-                    ui.separator();
-                    if ui.button(self.t.tf("nav.allProjects", &[("n", &self.projects.len().to_string())])).clicked() {
-                        act = Some(Act::Home);
-                        ui.close();
-                    }
-                }
-            });
-        });
-        ui.add_space(2.0);
-        if ui.add_sized(egui::vec2(ui.available_width(), 28.0), styled(self.t.t("history.title").to_string())).clicked() {
-            act = Some(Act::History);
-        }
-
-        if let Some(r) = self.results.as_ref().map(|r| display_results(project, r)) {
-            ui.add_space(10.0);
-            ui.separator();
-            ui.add_space(4.0);
-            let row = |ui: &mut egui::Ui, label: &str, v: f64, unit: &str, dec: usize| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).size(12.5).color(p.ink2));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(widgets::unit_text(ui.ctx(), unit)).size(12.0).color(p.muted));
-                        ui.label(RichText::new(widgets::fmt(v, dec)).monospace().size(12.5));
-                    });
-                });
-            };
-            let inhabitants = project.consumers.perspective_inhabitants;
-            let rows = |ui: &mut egui::Ui| {
-                row(ui, self.t.t("sidebar.perspectiveInhabitants"), if inhabitants > 0.0 { inhabitants } else { f64::NAN }, "loc.", 0);
-                row(ui, self.t.t("sidebar.maxHourly"), r.water_demand.q_s_or_max_ls, "l/s", 2);
-                row(ui, self.t.t("sidebar.designFlow"), r.design_flows.q_dim_network / 3.6, "l/s", 2);
-                if r.design_flows.q_dim_network.is_finite() {
-                    ui.add_space(-6.0);
-                    ui.with_layout(Layout::top_down(Align::RIGHT), |ui| {
-                        ui.label(RichText::new(format!("= {} {}", widgets::fmt(r.design_flows.q_dim_network, 2), widgets::unit_text(ui.ctx(), "m³/h"))).monospace().size(12.0).color(p.muted));
-                    });
-                }
-                row(ui, self.t.t("sidebar.fireReserveV"), r.hydrants.v_ri, "m³", 1);
-                row(ui, self.t.t("sidebar.vTotal"), r.reservoir.v_total, "m³", 1);
-            };
-            // La pasul Rețea locul e al opțiunilor de desen: rezumatul stă pliat.
-            if project.current_step == 8 {
-                widgets::fold(ui, "fold_summary", self.t.t("sidebar.summary"), false, rows);
-            } else {
-                rows(ui);
-            }
-        }
-
-        if project.current_step == 8 && !self.net_ui.show_3d {
-            ui.add_space(10.0);
-            ui.separator();
-            ui.add_space(8.0);
-            self.net_ui.canvas.palette(ui, &self.t, project);
-        }
-
-        match act {
-            Some(Act::Home) => self.close_project(),
-            Some(Act::History) => self.open_history(),
-            Some(act) if self.can_leave() => match act {
-                Act::New => self.create_project(),
-                Act::Import => self.import_json(),
-                Act::Open(id) => self.open_by_id(&id),
-                Act::Home | Act::History => {}
-            },
-            _ => {}
-        }
-    }
-
     fn project_view(&mut self, ui: &mut egui::Ui) {
         let p = pal(ui);
         // Calcule: populația de perspectivă + lanțul complet (microsecunde, deci la fiecare cadru).
@@ -974,20 +591,11 @@ impl HidroApp {
             self.net_ui.error = pipeline::compute_network(project).err();
         }
 
-        // Ordinea de creare = ordinea Tab: întâi bara de sus (logo, pași), apoi bara laterală, apoi conținutul.
-        let sidebar_visible = self.sidebar_visible();
-        let bar = self.app_bar(ui, !sidebar_visible);
-        if sidebar_visible {
-            let side = egui::Panel::left("sidebar").exact_size(SIDEBAR_W).resizable(false).frame(egui::Frame::new().fill(p.panel).inner_margin(Margin::symmetric(12, 0))).show(ui, |ui| {
-                self.sidebar_settings(ui);
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.sidebar(ui));
-            });
-            let sr = side.response.rect;
-            ui.painter().vline(sr.right(), bar.bottom()..=sr.bottom(), Stroke::new(1.0, p.border));
-        }
-
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(Margin::symmetric(20, 18))).show(ui, |ui| {
-            let step = self.project.as_ref().map_or(1, |p| p.current_step);
+        self.app_bar(ui);
+        let step = self.project.as_ref().map_or(1, |p| p.current_step);
+        // Desenul ocupă toată fereastra; celelalte pagini au margini.
+        let margin = if step == ROUTE { Margin::ZERO } else { Margin { left: 28, right: 28 - SCROLL_W as i8, top: 0, bottom: 0 } };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(margin)).show(ui, |ui| {
             // Ancoră invizibilă la începutul conținutului: țintă pentru „Sari la conținut”.
             let anchor = ui.interact(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(1.0, 1.0)), egui::Id::NULL.with("content_anchor"), egui::Sense::focusable_noninteractive());
             if std::mem::take(&mut self.focus_content) {
@@ -996,27 +604,33 @@ impl HidroApp {
             // Fără bază de date nimic nu se salvează: avertisment permanent, în orice pas.
             if self.db.is_none() {
                 widgets::alert(ui, self.t.t("app.notSaved"), true);
-                ui.add_space(8.0);
             }
-            if step == 8 && self.project.is_some() {
-                if let (Some(p), Some(r)) = (&self.project, &self.results) {
-                    network_ui::step8_bar(ui, &self.t, p, r, &mut self.net_ui);
+            let (Some(project), Some(results)) = (&mut self.project, &self.results) else { return };
+            if step == ROUTE {
+                if let Some(go) = network_ui::route(ui, &self.t, project, results, &mut self.net_ui) {
+                    project.current_step = go;
                 }
+                self.page_overflow = 0.0;
+                return;
             }
             // Dacă un ecran e mai lat decât fereastra, conținutul se derulează orizontal (bară vizibilă),
             // în loc să iasă din fereastră.
-            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-            // Loc pentru bara verticală, altfel marginea dreaptă a cardurilor rămâne sub ea.
-            let viewport_w = ui.available_width() - ui.spacing().scroll.allocated_width() - 2.0;
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+            // Bara de derulare stă în marginea din dreapta, în afara paginii.
+            let width = ui.available_width() - SCROLL_W;
+            widgets::set_page_height(ui.ctx(), ui.available_height() - 2.0 * PAGE_PAD);
             let page = egui::ScrollArea::both().id_salt(("step", step)).auto_shrink(false).show(ui, |ui| {
-                ui.set_width(viewport_w);
-                let (Some(project), Some(results)) = (&mut self.project, &self.results) else { return };
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                ui.add_space(PAGE_PAD - 8.0);
+                widgets::mark_page_top(ui);
                 if let Some(go) = steps::show(ui, &self.t, project, results, &mut self.net_ui) {
                     project.current_step = go;
                 }
+                ui.add_space(PAGE_PAD - 8.0);
             });
             // Cu cât iese pagina din fereastră pe orizontală (testele cer zero la orice lățime).
-            self.page_overflow = page.content_size.x - page.inner_rect.width();
+            self.page_overflow = page.content_size.x - width;
         });
     }
 
@@ -1036,23 +650,44 @@ impl HidroApp {
         } else {
             None
         };
-        let restore = (self.project.as_ref().map_or(1, |p| p.current_step), self.net_ui.show_3d);
-        self.export_job = Some(ExportJob { folder, queue: ids.into(), ok: Vec::new(), errs: Vec::new(), cap: None, restore });
+        self.export_job = Some(ExportJob { folder, queue: ids.into(), ok: Vec::new(), errs: Vec::new(), work: None });
     }
 
-    /// Bytes pentru exporturile care nu cer captură; `Err` cu un mesaj scurt.
-    fn export_bytes(&self, id: ExportId) -> Result<Vec<u8>, String> {
+    /// Pornește un export lent (imagini, modele 3D), pe o copie a proiectului.
+    fn export_in_background(&self, ctx: &egui::Context, id: ExportId) -> std::sync::mpsc::Receiver<Result<Vec<u8>, String>> {
         use crate::export3d::ModelFormat;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (Some(p), Some(r)) = (self.project.clone().filter(|p| !p.network_schema.is_empty()), self.results.clone()) else {
+            let _ = tx.send(Err(self.t.t("canvas.exportEmptySchema").to_string()));
+            return rx;
+        };
+        let (t, ctx) = (I18n::new(self.t.lang), ctx.clone());
+        let source = self.settings.map_source.clone();
+        let (angle, labels, network_only) = (self.net_ui.view3d.angle(), self.net_ui.view3d.labels, self.net_ui.model_without_terrain);
+        std::thread::spawn(move || {
+            use crate::view3d::View3D;
+            widgets::set_decimal_comma(t.lang == Lang::Ro);
+            let res = match id {
+                ExportId::Png2d => crate::canvas::CanvasUi::plan_png(&t, &p, &r, source),
+                ExportId::Png3d => View3D::image_png(&p, angle, labels),
+                ExportId::Glb => View3D::model_bytes(&p, ModelFormat::Glb, network_only),
+                ExportId::Stl => View3D::model_bytes(&p, ModelFormat::Stl, network_only),
+                _ => View3D::model_bytes(&p, ModelFormat::Dxf, network_only),
+            };
+            let _ = tx.send(res);
+            ctx.request_repaint();
+        });
+        rx
+    }
+
+    /// Conținutul exporturilor rapide; `Err` cu un mesaj scurt.
+    fn export_bytes(&self, id: ExportId) -> Result<Vec<u8>, String> {
         let p = self.project.as_ref().ok_or_else(|| self.t.t("exp.unavailable"))?;
         match id {
-            ExportId::Dxf3d | ExportId::Glb | ExportId::Stl if p.network_schema.is_empty() => Err(self.t.t("canvas.exportEmptySchema").to_string()),
             ExportId::Json => serde_json::to_vec_pretty(&p.to_export_json(env!("CARGO_PKG_VERSION"), &now_iso())).map_err(|e| e.to_string()),
             ExportId::Dxf2d => {
                 hidro_core::export::dxf::export(&p.network_schema, crate::canvas::scale_ratio(p)).map(String::into_bytes).ok_or_else(|| self.t.t("canvas.exportEmptySchema").to_string())
             }
-            ExportId::Dxf3d => crate::view3d::View3D::model_bytes(p, ModelFormat::Dxf),
-            ExportId::Glb => crate::view3d::View3D::model_bytes(p, ModelFormat::Glb),
-            ExportId::Stl => crate::view3d::View3D::model_bytes(p, ModelFormat::Stl),
             ExportId::DocMemoriu => {
                 use hidro_core::export::{document, docx, MEMORIU_TEMPLATE};
                 let res = self.results.as_ref().ok_or_else(|| self.t.t("exp.unavailable"))?;
@@ -1062,7 +697,6 @@ impl HidroApp {
                 let data = document::build(p, res, &p.network_sections, &today, &tr);
                 docx::render(MEMORIU_TEMPLATE, &data).map(|(bytes, _missing)| bytes)
             }
-            ExportId::Png2d | ExportId::Png3d => Err(self.t.t("exp.unavailable").to_string()),
             _ => self.export_document(id, p),
         }
     }
@@ -1120,67 +754,35 @@ impl HidroApp {
         }
     }
 
-    /// Rulează coada de exporturi, câte puțin la fiecare cadru. Imaginile (PNG) se iau din
-    /// vederile pasului 8: aplicația trece scurt acolo, face captura și revine.
+    /// Rulează coada de exporturi, câte un fișier pe cadru; cele lente se așteaptă fără a bloca
+    /// interfața.
     fn drive_export(&mut self, ctx: &egui::Context) {
+        use std::sync::mpsc::TryRecvError;
         let Some(mut job) = self.export_job.take() else { return };
-        loop {
-            if let Some(cap) = &mut job.cap {
-                cap.frames += 1;
-                let id = cap.id;
-                let waited = cap.started.elapsed();
-                if !cap.requested {
-                    let loading = id == ExportId::Png3d && self.net_ui.view3d.terrain_loading() && waited < Duration::from_secs(20);
-                    if cap.frames >= 4 && !loading {
-                        cap.requested = true;
-                        if id == ExportId::Png2d {
-                            self.net_ui.canvas.request_png(ctx);
-                        } else {
-                            self.net_ui.view3d.request_png(ctx);
-                        }
-                    }
-                    ctx.request_repaint();
-                    break;
+        if let Some((id, rx)) = &job.work {
+            let id = *id;
+            match rx.try_recv() {
+                Ok(res) => {
+                    job.work = None;
+                    self.write_export(&mut job, id, res);
                 }
-                let ready = if id == ExportId::Png2d { self.net_ui.canvas.png_ready.take() } else { self.net_ui.view3d.png_ready.take() };
-                match ready {
-                    Some(res) => {
-                        job.cap = None;
-                        self.write_export(&mut job, id, res);
-                    }
-                    None if waited > Duration::from_secs(30) => {
-                        job.cap = None;
-                        job.errs.push(format!("{}: {}", id.ext(), self.t.t("exp.timeout")));
-                    }
-                    None => {
-                        ctx.request_repaint();
-                        break;
-                    }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    job.work = None;
+                    job.errs.push(format!("{}: {}", id.ext(), self.t.t("exp.unavailable")));
                 }
-                continue;
             }
-            let Some(id) = job.queue.pop_front() else {
-                // Gata: revenim la pasul de unde s-a pornit și anunțăm rezultatul.
-                if let Some(p) = &mut self.project {
-                    p.current_step = job.restore.0;
-                }
-                self.net_ui.show_3d = job.restore.1;
-                self.finish_export_report(&job);
-                return;
-            };
-            if id.needs_capture() {
-                if let Some(p) = &mut self.project {
-                    p.current_step = 8;
-                }
-                self.net_ui.show_3d = id == ExportId::Png3d;
-                self.net_ui.expanded = false;
-                job.cap = Some(ExportCap { id, frames: 0, requested: false, started: Instant::now() });
-                ctx.request_repaint();
-                break;
+        } else if let Some(id) = job.queue.pop_front() {
+            if id.is_slow() {
+                job.work = Some((id, self.export_in_background(ctx, id)));
+            } else {
+                let bytes = self.export_bytes(id);
+                self.write_export(&mut job, id, bytes);
             }
-            let bytes = self.export_bytes(id);
-            self.write_export(&mut job, id, bytes);
+        } else {
+            return self.finish_export_report(&job);
         }
+        ctx.request_repaint_after(Duration::from_millis(if job.work.is_some() { 100 } else { 0 }));
         self.export_job = Some(job);
     }
 
@@ -1204,7 +806,7 @@ impl HidroApp {
         }
         let p = theme::palette(ctx);
         let mut undone = None;
-        egui::Area::new(egui::Id::unique("toasts")).order(egui::Order::Tooltip).anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -16.0)).show(ctx, |ui| {
+        egui::Area::new(egui::Id::unique("toasts")).order(egui::Order::Tooltip).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -20.0)).show(ctx, |ui| {
             let close_tip = self.t.t("common.close");
             for (i, t) in self.toasts.iter_mut().enumerate() {
                 let fg = if t.error { p.danger } else { p.ink };
@@ -1252,7 +854,7 @@ impl eframe::App for HidroApp {
         }
         widgets::set_decimal_comma(self.t.lang == Lang::Ro);
         self.handle_shortcuts(&ctx0);
-        let label = self.t.t("common.formulas");
+        let label = (self.t.t("common.showFormulas"), self.t.t("common.hideFormulas"));
         let invalid_msg = self.t.t("a11y.invalidNumber");
         let negative_msg = self.t.t("a11y.negativeNumber");
         let computed_label = self.t.t("common.computed");
@@ -1263,7 +865,6 @@ impl eframe::App for HidroApp {
             d.insert_temp(egui::Id::NULL.with("negative_number_msg"), negative_msg);
             d.insert_temp(egui::Id::NULL.with("computed_label"), computed_label);
             d.insert_temp(egui::Id::NULL.with("english_units"), english);
-            d.insert_temp(egui::Id::NULL.with("formula_seq"), 0u32);
             d.insert_temp(egui::Id::NULL.with("formula_step"), self.project.as_ref().map_or(0, |p| p.current_step));
         });
         if self.project.is_some() {
@@ -1303,6 +904,9 @@ impl eframe::App for HidroApp {
         self.history_window(&ctx);
         self.backups_window(&ctx);
         self.import_window(&ctx);
+        if let Some(p) = &self.project {
+            crate::results_ui::preview_window(&ctx, &self.t, p, &mut self.net_ui);
+        }
         self.paint_focus_ring(&ctx);
         self.toasts_ui(&ctx);
 

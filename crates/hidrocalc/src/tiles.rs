@@ -344,6 +344,11 @@ impl TileCache {
         self.entries.values().any(|e| matches!(e, Entry::Error(at) if at.elapsed() < ERROR_RETRY))
     }
 
+    /// Mai sunt dale cerute care nu au sosit.
+    pub fn loading(&self) -> bool {
+        !self.inflight.is_empty()
+    }
+
     /// Doar din cache (fără cerere), pentru dala părinte.
     pub fn peek(&self, key: TileKey) -> Option<egui::TextureId> {
         match self.entries.get(&key) {

@@ -10,7 +10,7 @@ use crate::widgets::{self as w, pal};
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use hidro_core::defaults::DEFAULT_PIPE_DEPTH;
 use hidro_core::elevation::{self, LatLng as ElevLatLng};
-use hidro_core::geo::{latlng_to_world, world_to_latlng};
+use hidro_core::geo::{latlng_to_world, world_to_latlng, MapAnchor};
 use hidro_core::model::{ProjectData, SchemaKind};
 use hidro_core::scene3d::{self, Scene, TerrainGrid, Vec3};
 use serde_json::{json, Value};
@@ -24,16 +24,11 @@ pub struct View3D {
     pub labels: bool,
     grid_rx: Option<Receiver<Result<TerrainGrid, String>>>,
     grid_error: Option<String>,
-    /// Zona de desen din cadrul curent (decupajul exportului PNG).
-    last_rect: Rect,
-    png_rx: Option<Receiver<std::sync::Arc<egui::ColorImage>>>,
-    /// PNG-ul gata (sau eroarea), preluat de aplicație pentru salvare.
-    pub png_ready: Option<Result<Vec<u8>, String>>,
 }
 
 impl Default for View3D {
     fn default() -> Self {
-        Self { yaw: -0.6, pitch: 0.55, zoom: 1.0, target: [0.0; 3], labels: true, grid_rx: None, grid_error: None, last_rect: Rect::NOTHING, png_rx: None, png_ready: None }
+        Self { yaw: -0.6, pitch: 0.55, zoom: 1.0, target: [0.0; 3], labels: true, grid_rx: None, grid_error: None }
     }
 }
 
@@ -83,7 +78,7 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
     // Teren: culori hipsometrice stinse (verde → nisip → maro), normale netede, semitransparent
     if let Some(tr) = &scene.terrain {
         let mut s3 = Scene3::default();
-        let (low, mid, high) = (rgb(0x6B7F5A), rgb(0xB09A6A), rgb(0x7A5A48));
+        let (low, mid, high) = (rgb(0x6B935A), rgb(0xBAA46A), rgb(0x84604A));
         let range = (tr.max_h - tr.min_h).max(0.01) as f32;
         let pos: Vec<[f32; 3]> = tr.positions.iter().map(|v| f3(*v)).collect();
         let idx = |i: usize, j: usize| j * tr.nx + i;
@@ -119,7 +114,7 @@ pub(crate) fn model_groups(scene: &Scene) -> Vec<(String, crate::mesh3d::Scene3)
     // Conducte: sub pământ (stratul 0), tuburi împărțite în bucăți pentru sortare
     for p in &scene.pipes {
         let mut s3 = Scene3 { layer: 0, ..Default::default() };
-        let col = p.color.as_deref().and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).filter(|c| *c != 0x1A1A1A).map(rgb).unwrap_or(rgb(0x3E6A94));
+        let col = p.color.as_deref().and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok()).filter(|c| *c != 0x1A1A1A).map(rgb).unwrap_or(rgb(0x1F78BD));
         for seg in p.axis.windows(2) {
             let (a, b) = (f3(seg[0]), f3(seg[1]));
             let len = m3::dot(m3::sub(b, a), m3::sub(b, a)).sqrt();
@@ -242,32 +237,43 @@ impl View3D {
         if scene3d::grid_covers(Self::terrain_grid(p), &b, &key) {
             return;
         }
-        let (gb, nx, ny, pts) = scene3d::grid_nodes(&b, sr);
-        let ll: Vec<ElevLatLng> = pts
-            .iter()
-            .map(|&(x, y)| {
-                let l = world_to_latlng(x, y, &a, rot);
-                ElevLatLng { lat: l.lat, lng: l.lng }
-            })
-            .collect();
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let dir = crate::db::dem_cache_dir();
-            let res = dir.ok_or_else(|| "cache".to_string()).and_then(|d| elevation::fetch_elevations(&ll, d)).map(|heights| TerrainGrid {
-                min_x: gb.min_x,
-                min_y: gb.min_y,
-                max_x: gb.max_x,
-                max_y: gb.max_y,
-                nx,
-                ny,
-                heights,
-                key,
-            });
-            let _ = tx.send(res);
+            let _ = tx.send(Self::fetch_grid(&a, &b, rot, sr));
             ctx.request_repaint();
         });
         self.grid_rx = Some(rx);
+    }
+
+    /// Descarcă (sau ia din cache) cotele terenului din jurul schemei.
+    fn fetch_grid(a: &MapAnchor, b: &scene3d::Bounds, rot: f64, sr: f64) -> Result<TerrainGrid, String> {
+        let (gb, nx, ny, pts) = scene3d::grid_nodes(b, sr);
+        let ll: Vec<ElevLatLng> = pts
+            .iter()
+            .map(|&(x, y)| {
+                let l = world_to_latlng(x, y, a, rot);
+                ElevLatLng { lat: l.lat, lng: l.lng }
+            })
+            .collect();
+        let dir = crate::db::dem_cache_dir().ok_or_else(|| "cache".to_string())?;
+        let heights = elevation::fetch_elevations(&ll, dir)?;
+        Ok(TerrainGrid { min_x: gb.min_x, min_y: gb.min_y, max_x: gb.max_x, max_y: gb.max_y, nx, ny, heights, key: scene3d::terrain_key(a, rot, sr) })
+    }
+
+    /// Proiectul cu terenul adus la zi, pentru export; fără internet rămâne cum e.
+    fn with_terrain(p: &ProjectData) -> ProjectData {
+        let mut p = p.clone();
+        if let (Some(a), Some(b)) = (map_ui::anchor(&p), scene3d::schema_bounds(&p.network_schema)) {
+            let (rot, sr) = (map_ui::rotation(&p), crate::canvas::scale_ratio(&p));
+            if !scene3d::grid_covers(Self::terrain_grid(&p), &b, &scene3d::terrain_key(&a, rot, sr)) {
+                match Self::fetch_grid(&a, &b, rot, sr) {
+                    Ok(g) => p.network_canvas_settings.terrain_grid = Some(g),
+                    Err(e) => log::warn!("teren pentru export: {e}"),
+                }
+            }
+        }
+        p
     }
 
     fn scene(p: &ProjectData) -> Scene {
@@ -298,24 +304,6 @@ impl View3D {
             topo: &topo,
             interpolate_ground: show_terrain,
         })
-    }
-
-    /// Imaginea cerută cu `request_png`: captura ecranului, decupată pe zona de desen.
-    fn finish_png(&mut self, ctx: &egui::Context) {
-        let Some(img) = self.png_rx.as_ref().and_then(|rx| rx.try_recv().ok()) else {
-            if self.png_rx.is_some() {
-                ctx.request_repaint();
-            }
-            return;
-        };
-        self.png_rx = None;
-        let (rgba, w, h) = crate::canvas::crop_rgba(&img, self.last_rect, ctx.pixels_per_point());
-        let mut png = Vec::new();
-        let enc = image::codecs::png::PngEncoder::new(&mut png);
-        self.png_ready = Some(match image::ImageEncoder::write_image(enc, &rgba, w as u32, h as u32, image::ExtendedColorType::Rgba8) {
-            Ok(()) => Ok(png),
-            Err(e) => Err(e.to_string()),
-        });
     }
 
     /// Exagerarea verticală „placută”: reliefului i se dă ~10% din întinderea scenei ca înălțime
@@ -372,23 +360,87 @@ impl View3D {
         best.map(|(_, at)| at)
     }
 
-    /// Modelul 3D curent (cu exagerarea verticală și adâncimea setate în vedere) în formatul cerut.
-    pub fn model_bytes(p: &ProjectData, format: crate::export3d::ModelFormat) -> Result<Vec<u8>, String> {
-        let scene = Self::scene(p);
-        crate::export3d::export(&model_groups(&scene), format)
+    /// Modelul 3D în formatul cerut, în metri, la scara reală și pe verticală (fără mărirea din
+    /// vedere). `network_only` lasă terenul deoparte.
+    ///
+    /// STL nu are transparență: conductele îngropate nu s-ar vedea, deci acolo ies ca nervuri la
+    /// suprafața terenului.
+    pub fn model_bytes(p: &ProjectData, format: crate::export3d::ModelFormat, network_only: bool) -> Result<Vec<u8>, String> {
+        use crate::export3d::ModelFormat;
+        if p.network_schema.is_empty() {
+            return Err("schema e goală".into());
+        }
+        let p = Self::with_terrain(p);
+        let mut scene = Self::scene_with(&p, 1.0);
+        if network_only {
+            scene.terrain = None;
+        }
+        if format == ModelFormat::Stl && scene.terrain.is_some() {
+            for pipe in &mut scene.pipes {
+                pipe.axis.clone_from(&pipe.ground);
+            }
+        }
+        let mut groups = model_groups(&scene);
+        if format == ModelFormat::Dxf {
+            // În CAD, cota Z e cota reală.
+            let up = scene.base_elevation as f32;
+            for (_, g) in &mut groups {
+                g.tris.iter_mut().flat_map(|t| &mut t.v).for_each(|v| v.p[1] += up);
+                g.lines.iter_mut().for_each(|l| (l.a[1], l.b[1]) = (l.a[1] + up, l.b[1] + up));
+            }
+        }
+        crate::export3d::export(&groups, format)
     }
 
-    /// Cere exportul PNG al vederii 3D (butonul „PNG 3D” din bara laterală); captura vine la cadrul următor.
-    pub fn request_png(&mut self, ctx: &egui::Context) {
-        if self.png_rx.is_some() {
-            return;
-        }
-        let (tx, rx) = std::sync::mpsc::channel();
-        ctx.request_screenshot(move |img| {
-            let _ = tx.send(img);
+    /// Vederea 3D ca imagine PNG: unghiul ales de utilizator, cu toată scena încadrată.
+    pub fn image_png(p: &ProjectData, angle: (f32, f32), labels: bool) -> Result<Vec<u8>, String> {
+        let p = Self::with_terrain(p);
+        let scene = Self::scene(&p);
+        let size = Vec2::new(1400.0, 900.0);
+        let img = crate::offscreen::render(size, 2.0, |ui| {
+            let rect = Rect::from_min_size(ui.max_rect().min, size);
+            let mut view = Self { yaw: angle.0, pitch: angle.1, labels, ..Default::default() };
+            let cam = view.fit_camera(&scene, rect);
+            view.draw(&ui.painter_at(rect), &cam, &scene, rect, false);
+            true
         });
-        self.png_rx = Some(rx);
-        ctx.request_repaint();
+        crate::offscreen::png(&img)
+    }
+
+    /// Unghiul curent al vederii (rotire, înclinare).
+    pub fn angle(&self) -> (f32, f32) {
+        (self.yaw, self.pitch)
+    }
+
+    /// Apropie camera cât să încapă toată scena, cu o margine, și o centrează.
+    fn fit_camera(&mut self, scene: &Scene, rect: Rect) -> Camera {
+        let mut pts: Vec<[f32; 3]> = scene.pipes.iter().flat_map(|p| p.ground.iter().chain(&p.axis)).map(|v| f3(*v)).collect();
+        pts.extend(scene.nodes.iter().map(|n| f3(n.ground)));
+        pts.extend(scene.terrain.iter().flat_map(|t| &t.positions).map(|v| f3(*v)));
+        let bounds = |cam: &Camera| {
+            let mut r = Rect::NOTHING;
+            for p in &pts {
+                r.extend_with(cam.project(*p)?.0);
+            }
+            Some(r)
+        };
+        let room = rect.shrink2(Vec2::new(rect.width() * 0.06, rect.height() * 0.09));
+        let fits = |r: Rect| r.width() <= room.width() && r.height() <= room.height();
+        let (mut near, mut far) = (0.05f32, 8.0f32);
+        for _ in 0..24 {
+            self.zoom = (near * far).sqrt();
+            if bounds(&self.camera(scene, rect)).is_some_and(fits) {
+                far = self.zoom;
+            } else {
+                near = self.zoom;
+            }
+        }
+        self.zoom = far;
+        let mut cam = self.camera(scene, rect);
+        if let Some(r) = bounds(&cam) {
+            cam.center += room.center() - r.center();
+        }
+        cam
     }
 
     #[cfg(test)]
@@ -396,52 +448,48 @@ impl View3D {
         self.yaw
     }
 
-    /// Terenul încă se descarcă (captura trebuie să aștepte).
-    pub fn terrain_loading(&self) -> bool {
-        self.grid_rx.is_some()
+    /// Camera înapoi la poziția inițială.
+    pub fn reset(&mut self) {
+        *self = Self { labels: self.labels, grid_rx: self.grid_rx.take(), ..Default::default() };
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, height: f32) {
+    /// Opțiunile vederii: relief, adâncime, teren, etichete.
+    pub fn options(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
+        let pl = pal(ui);
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let mut ex = setting_f64(p, "view3DExaggeration", 5.0);
+        let l = ui.label(RichText::new(t.tf("view3d.exaggeration", &[("val", &w::display_num(ex))])).size(14.0).color(pl.ink2)).id;
+        ui.spacing_mut().slider_width = ui.available_width();
+        if ui.add(egui::Slider::new(&mut ex, 1.0..=20.0).step_by(0.5).show_value(false)).labelled_by(l).changed() {
+            set(p, "view3DExaggeration", json!(ex));
+        }
+        if w::secondary_button(ui, t.t("view3d.resetRelief")).on_hover_text(t.t("view3d.resetReliefTip")).clicked() {
+            set(p, "view3DExaggeration", json!(Self::pleasant_exaggeration(p)));
+        }
+        let mut depth = setting_f64(p, "pipeDepth", DEFAULT_PIPE_DEPTH);
+        if w::num_field(ui, t.t("native.pipeDepth"), &mut depth, Some("m"), None) {
+            set(p, "pipeDepth", json!(depth.clamp(0.3, 5.0)));
+        }
+        let mut show = p.network_canvas_settings.get("showTerrain3D").and_then(Value::as_bool) != Some(false);
+        if ui.checkbox(&mut show, t.t("view3d.terrain")).changed() {
+            set(p, "showTerrain3D", json!(show));
+        }
+        ui.checkbox(&mut self.labels, t.t("view3d.labels"));
+    }
+
+    /// Vederea 3D, pe toată suprafața `rect`.
+    pub fn ui(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, rect: Rect) {
         let pl = pal(ui);
         let ctx = ui.ctx().clone();
         self.sync_grid(&ctx, p);
-        self.finish_png(&ctx);
-
-        ui.horizontal(|ui| {
-            if w::secondary_button(ui, t.t("view3d.resetRelief")).on_hover_text(t.t("view3d.resetReliefTip")).clicked() {
-                set(p, "view3DExaggeration", json!(Self::pleasant_exaggeration(p)));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            let mut ex = setting_f64(p, "view3DExaggeration", 5.0);
-            let l = ui.label(t.tf("view3d.exaggeration", &[("val", &w::display_num(ex))])).id;
-            if ui.add(egui::Slider::new(&mut ex, 1.0..=20.0).step_by(0.5).show_value(false)).labelled_by(l).changed() {
-                set(p, "view3DExaggeration", json!(ex));
-            }
-            let mut depth = setting_f64(p, "pipeDepth", DEFAULT_PIPE_DEPTH);
-            let l = ui.label(t.t("view3d.pipeDepth")).id;
-            if ui.add(egui::DragValue::new(&mut depth).range(0.3..=5.0).custom_parser(w::parse_decimal).speed(0.05)).labelled_by(l).changed() {
-                set(p, "pipeDepth", json!(depth));
-            }
-            let mut show = p.network_canvas_settings.get("showTerrain3D").and_then(Value::as_bool) != Some(false);
-            if ui.checkbox(&mut show, t.t("view3d.terrain")).changed() {
-                set(p, "showTerrain3D", json!(show));
-            }
-            ui.checkbox(&mut self.labels, t.t("view3d.labels"));
-            if ui.button(t.t("native.fit")).clicked() {
-                *self = Self { labels: self.labels, grid_rx: self.grid_rx.take(), ..Default::default() };
-            }
-        });
-
         let scene = Self::scene(p);
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click_and_drag());
-        self.last_rect = rect;
+        let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         self.interact(ui, &resp, &scene);
         w::describe(&resp, egui::Role::Canvas, t.t("view3d.a11yLabel"));
         let painter = ui.painter_at(rect);
         if p.network_schema.is_empty() {
-            painter.rect_filled(rect, 10.0, Color32::from_rgb(0xEF, 0xF0, 0xF1));
-            painter.text(rect.center(), Align2::CENTER_CENTER, t.t("view3d.empty"), FontId::proportional(14.0), pl.muted);
+            painter.rect_filled(rect, 0.0, pl.bg);
+            painter.text(rect.center(), Align2::CENTER_CENTER, t.t("view3d.empty"), FontId::proportional(16.0), pl.muted);
             return;
         }
         let cam = self.camera(&scene, rect);
@@ -455,30 +503,38 @@ impl View3D {
             }
         }
 
-        // Starea terenului
-        ui.horizontal_wrapped(|ui| {
-            let status = if scene.terrain_interpolated {
-                format!("{} · {}", t.t("native.groundInterpolated"), t.t("view3d.terrainNeedsAnchor"))
-            } else if map_ui::anchor(p).is_none() {
-                t.t("view3d.terrainNeedsAnchor").to_string()
-            } else if self.grid_rx.is_some() {
-                t.t("view3d.terrainLoading").to_string()
-            } else if let Some(e) = &self.grid_error {
-                format!("{} {e}", t.t("view3d.terrainError"))
-            } else if let Some(tr) = &scene.terrain {
-                t.tf("view3d.terrainInfo", &[("nx", &tr.nx.to_string()), ("ny", &tr.ny.to_string()), ("min", &w::fmt(tr.min_h, 1)), ("max", &w::fmt(tr.max_h, 1))])
-            } else {
-                String::new()
-            };
-            ui.label(RichText::new(status).size(12.0).color(pl.muted));
-            if self.grid_error.is_some() && ui.small_button(t.t("view3d.terrainRetry")).clicked() {
-                self.grid_error = None;
-            }
-            if !scene.topo.is_empty() {
-                ui.label(RichText::new(t.tf("view3d.topoCount", &[("n", &scene.topo.len().to_string())])).size(12.0).color(pl.muted));
-            }
+        // Starea terenului, într-un panou mic jos.
+        let status = if scene.terrain_interpolated {
+            format!("{} · {}", t.t("native.groundInterpolated"), t.t("view3d.terrainNeedsAnchor"))
+        } else if map_ui::anchor(p).is_none() {
+            t.t("view3d.terrainNeedsAnchor").to_string()
+        } else if self.grid_rx.is_some() {
+            t.t("view3d.terrainLoading").to_string()
+        } else if let Some(e) = &self.grid_error {
+            format!("{} {e}", t.t("view3d.terrainError"))
+        } else if let Some(tr) = &scene.terrain {
+            t.tf("view3d.terrainInfo", &[("nx", &tr.nx.to_string()), ("ny", &tr.ny.to_string()), ("min", &w::fmt(tr.min_h, 1)), ("max", &w::fmt(tr.max_h, 1))])
+        } else {
+            return;
+        };
+        let retry = self.grid_error.is_some();
+        w::floating(&ctx, "view3d_status", Align2::LEFT_BOTTOM, rect.left_bottom() + Vec2::new(16.0, -16.0), 10, |ui| {
+            ui.set_max_width(420.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Label::new(RichText::new(status).size(13.0).color(pl.muted)).wrap());
+                if retry && w::link(ui, t.t("view3d.terrainRetry")).clicked() {
+                    self.grid_error = None;
+                }
+            });
         });
-        ui.label(RichText::new(t.tf("view3d.hint", &[("base", &w::fmt(scene.base_elevation, 2))])).size(12.0).color(pl.muted));
+    }
+
+    /// Scena în mic, din unghiul curent, fără etichete.
+    pub fn preview(&self, painter: &egui::Painter, rect: Rect, p: &ProjectData, dark: bool) {
+        let scene = Self::scene(p);
+        let mut view = Self { yaw: self.yaw, pitch: self.pitch, labels: false, ..Default::default() };
+        let cam = view.fit_camera(&scene, rect);
+        view.draw(painter, &cam, &scene, rect, dark);
     }
 
     fn interact(&mut self, ui: &Ui, resp: &egui::Response, scene: &Scene) {
@@ -512,7 +568,7 @@ impl View3D {
                 self.zoom = (self.zoom * 1.15).clamp(0.05, 8.0);
             }
             if home {
-                *self = Self { labels: self.labels, grid_rx: self.grid_rx.take(), ..Default::default() };
+                self.reset();
             }
         }
         if resp.dragged() {
@@ -566,7 +622,7 @@ impl View3D {
     fn draw(&self, painter: &egui::Painter, cam: &Camera, scene: &Scene, rect: Rect, dark: bool) {
         use crate::mesh3d::{self as m3, Scene3};
         // Fundal în degrade (cer)
-        let (top, bottom) = if dark { (Color32::from_rgb(0x14, 0x16, 0x18), Color32::from_rgb(0x26, 0x2A, 0x2E)) } else { (Color32::from_rgb(0xDF, 0xE3, 0xE7), Color32::from_rgb(0xF5, 0xF6, 0xF7)) };
+        let (top, bottom) = if dark { (Color32::from_rgb(0x1A, 0x2A, 0x36), Color32::from_rgb(0x2B, 0x3A, 0x45)) } else { (Color32::from_rgb(0xA9, 0xCB, 0xE2), Color32::from_rgb(0xEC, 0xF2, 0xF5)) };
         let mut bg = Mesh::default();
         for (p, c) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), bottom), (rect.left_bottom(), bottom)] {
             bg.colored_vertex(p, c);
@@ -619,7 +675,10 @@ impl View3D {
             }
         }
 
-        // Gizmo (axele X/Y/Z, ca GizmoViewport)
+        // Gizmo (axele X/Y/Z, ca GizmoViewport); în previzualizările mici n-are loc.
+        if rect.width() < 500.0 {
+            return;
+        }
         let o = rect.right_bottom() + Vec2::new(-48.0, -48.0);
         painter.circle_filled(o, 36.0, if dark { Color32::from_black_alpha(90) } else { Color32::from_white_alpha(150) });
         let dir = |v: [f32; 3]| Vec2::new(dot(v, cam.right), -dot(v, cam.up)) * 26.0;
@@ -636,16 +695,16 @@ impl View3D {
 }
 
 fn label(painter: &egui::Painter, pos: Pos2, text: &str, bg: Color32, fg: Color32) {
-    let g = painter.layout_no_wrap(text.into(), FontId::proportional(10.5), fg);
-    let r = Rect::from_center_size(pos, g.size()).expand2(Vec2::new(5.0, 2.0));
-    painter.rect_filled(r, 3.0, bg);
-    painter.galley(r.min + Vec2::new(5.0, 2.0), g, fg);
+    let g = painter.layout_no_wrap(text.into(), w::medium(12.5), fg);
+    let r = Rect::from_center_size(pos, g.size()).expand2(Vec2::new(8.0, 4.0));
+    painter.rect_filled(r, 6.0, bg);
+    painter.galley(r.min + Vec2::new(8.0, 4.0), g, fg);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hidro_core::geo::{compute_tile_zoom, MapAnchor};
+    use hidro_core::geo::compute_tile_zoom;
 
     #[test]
     fn stale_terrain_grid_is_ignored() {

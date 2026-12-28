@@ -77,21 +77,67 @@ pub(super) fn hit_test(el: &SchemaElement, p: Pos2, t: f32) -> Option<Hit> {
     }
 }
 
+/// Dreptunghiul care cuprinde elementele (fără etichete); `None` dacă nu e niciunul.
+pub(super) fn bounds(level: &[SchemaElement]) -> Option<Rect> {
+    let mut r = Rect::NOTHING;
+    for e in level {
+        let c = Pos2::new(e.x as f32, e.y as f32);
+        r.extend_with(c);
+        let size = |w: f32, h: f32| Vec2::new(e.w.map_or(w, |v| v as f32), e.h.map_or(h, |v| v as f32));
+        match e.kind {
+            SchemaKind::Tronson => e.path().iter().for_each(|q| r.extend_with(Pos2::new(q.0 as f32, q.1 as f32))),
+            SchemaKind::Rezervor | SchemaKind::Sursa => {
+                let s = size(BOX_W, BOX_H);
+                r = r.union(Rect::from_min_max(c - Vec2::new(s.x / 2.0, s.y), c + Vec2::new(s.x / 2.0, 20.0)));
+            }
+            SchemaKind::Subsistem => r = r.union(Rect::from_center_size(c, size(SUB_W, SUB_H))),
+            _ => {}
+        }
+    }
+    r.is_finite().then_some(r)
+}
+
+/// Zoom-ul și deplasarea (față de colțul lui `rect`) care arată tot dreptunghiul `bb`.
+pub(super) fn fit_view(bb: Rect, rect: Rect) -> (f32, Vec2) {
+    let zoom = (rect.width() / bb.width().max(1.0)).min(rect.height() / bb.height().max(1.0)).clamp(ZOOM_MIN, 4.0);
+    (zoom, rect.size() / 2.0 - bb.center().to_vec2() * zoom)
+}
+
+/// Mijlocul traseului (după lungime) și direcția segmentului pe care se află.
+pub(super) fn path_middle(path: &[Pos2]) -> (Pos2, Vec2) {
+    let mut left = path.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() / 2.0;
+    for w in path.windows(2) {
+        let len = w[0].distance(w[1]);
+        if left <= len && len > 0.0 {
+            return (w[0].lerp(w[1], left / len), (w[1] - w[0]) / len);
+        }
+        left -= len;
+    }
+    (path.first().copied().unwrap_or_default(), Vec2::new(1.0, 0.0))
+}
+
+/// Distanța de la conductă la centrul etichetei ei, în unități de simbol: deasupra traseelor
+/// orizontale, în dreapta celor verticale (`half` = jumătate din lățimea etichetei).
+pub(super) fn label_shift(dir: Vec2, half: f32) -> Vec2 {
+    if dir.y.abs() > 0.75 {
+        Vec2::new(half + 14.0, 0.0)
+    } else {
+        // Pe trasee oblice eticheta se depărtează cât să nu acopere linia.
+        Vec2::new(0.0, -(24.0 + half * (dir.y / dir.x.abs().max(0.3)).abs() * 0.55))
+    }
+}
+
 /// Poziția etichetei (în coordonate lume), pentru tragerea ei.
 pub(super) fn label_pos(el: &SchemaElement, vs: f32) -> Option<Pos2> {
     let (x, y) = (el.x as f32, el.y as f32);
     let off = Vec2::new(el.label_offset_x.unwrap_or(0.0) as f32, el.label_offset_y.unwrap_or(0.0) as f32);
-    el.label.as_ref()?;
+    let label = el.label.as_ref()?;
     Some(match el.kind {
         SchemaKind::Tronson => {
-            let (ex, ey) = end_of(el);
-            let d = Vec2::new(ex - x, ey - y);
-            let len = d.length();
-            if len < 2.0 {
-                return None;
-            }
-            let perp = Vec2::new(-d.y / len, d.x / len);
-            Pos2::new((x + ex) / 2.0, (y + ey) / 2.0) + perp * 15.0 * vs + off
+            let path: Vec<Pos2> = el.path().iter().map(|q| Pos2::new(q.0 as f32, q.1 as f32)).collect();
+            let (mid, dir) = path_middle(&path);
+            // Lățimea aproximativă: numele, diametrul și lungimea.
+            mid + label_shift(dir, (label.chars().count() + 18) as f32 * 3.6) * vs + off
         }
         SchemaKind::Rezervor | SchemaKind::Sursa => Pos2::new(x, y + DOT_R * vs + 3.0 + 6.0 * vs) + off,
         SchemaKind::Hidrant | SchemaKind::CaminGrav | SchemaKind::CaminAer => Pos2::new(x, y + el.r.map_or(CIRCLE_R, |v| v as f32) * vs + 3.0 + 6.0 * vs) + off,

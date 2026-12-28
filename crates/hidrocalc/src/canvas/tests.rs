@@ -20,7 +20,12 @@ fn harness() -> Harness<'static, St> {
                 crate::theme::install(ui.ctx());
                 s.themed = true;
             }
-            s.c.ui(ui, &s.t, &mut s.p, 520.0)
+            {
+                let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 520.0));
+                s.c.ui(ui, &s.t, &mut s.p, rect);
+                // Panoul elementului ales, sub desen.
+                ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.left_bottom(), Vec2::new(320.0, 400.0))), |ui| s.c.properties(ui, &s.t, &mut s.p));
+            }
         },
         St { c, p: ProjectData::default(), t: I18n::new(Lang::Ro), themed: false },
     )
@@ -46,18 +51,6 @@ fn drag(h: &mut Harness<'static, St>, a: Pos2, b: Pos2) {
     }
     h.drop_at(b);
     h.run();
-}
-
-#[test]
-fn crop_takes_canvas_area_in_physical_pixels() {
-    let mut img = egui::ColorImage::filled([20, 10], Color32::BLACK);
-    img.pixels[4 * 20 + 6] = Color32::RED; // (6, 4) în pixeli fizici
-    let (rgba, w, h) = crop_rgba(&img, Rect::from_min_size(Pos2::new(3.0, 2.0), Vec2::new(4.0, 3.0)), 2.0);
-    assert_eq!((w, h), (8, 6));
-    assert_eq!(&rgba[..4], &Color32::RED.to_array());
-    // dreptunghi parțial în afara imaginii → tăiat la margine
-    let (_, w, h) = crop_rgba(&img, Rect::from_min_size(Pos2::new(8.0, 4.0), Vec2::new(10.0, 10.0)), 2.0);
-    assert_eq!((w, h), (4, 2));
 }
 
 #[test]
