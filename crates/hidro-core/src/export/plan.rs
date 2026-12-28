@@ -61,6 +61,8 @@ fn draw(p: &ProjectData, els: &[&SchemaElement], pts: &[(f64, f64)], today: &str
 
     let mut sizes: Vec<f64> = Vec::new();
     let mut unsized_pipes = false;
+    // Locurile ocupate de etichete: una care ar cădea peste alta nu se mai scrie.
+    let mut placed: Vec<[f64; 4]> = Vec::new();
     for e in els.iter().filter(|e| e.kind == SchemaKind::Tronson) {
         let sec = section_for(e, &p.network_sections);
         let de = sec.map_or(0.0, |s| s.d_std_ext);
@@ -77,11 +79,16 @@ fn draw(p: &ProjectData, els: &[&SchemaElement], pts: &[(f64, f64)], today: &str
         let len = format!("{len:.1}").replace('.', &t("export.decimal", &[]));
         let text = if de > 0.0 { format!("{name} · De {de} · {len} m") } else { format!("{name} · {len} m") };
         let (mx, my) = ((seg[0].0 + seg[1].0) / 2.0, (seg[0].1 + seg[1].1) / 2.0);
-        let flat = (seg[1].0 - seg[0].0).abs() >= (seg[1].1 - seg[0].1).abs();
-        if flat && d.width(&text, Font::Regular, 7.0) < dist(seg[0], seg[1]) * 1.4 {
-            d.text(mx, my - 1.4, &text, Font::Regular, 7.0, Align::Center, INK);
-        } else if !flat && dist(seg[0], seg[1]) > 4.0 {
-            d.text(mx + 1.6, my + 0.9, &text, Font::Regular, 7.0, Align::Left, INK);
+        let (dx, dy) = (seg[1].0 - seg[0].0, seg[1].1 - seg[0].1);
+        let w = d.width(&text, Font::Regular, 7.0);
+        // Lângă conductele abrupte eticheta stă în dreapta; la celelalte deasupra, destul de sus
+        // cât să nu taie linia.
+        let left = if dx.abs() >= dy.abs() { (mx - w / 2.0, my - 1.4 - (dy / dx).abs() * w / 2.0) } else { (mx + 1.6, my + 0.9) };
+        let area = [left.0, left.1 - 2.6, left.0 + w, left.1 + 0.8];
+        let free = !placed.iter().any(|o: &[f64; 4]| area[0] < o[2] && o[0] < area[2] && area[1] < o[3] && o[1] < area[3]);
+        if dist(seg[0], seg[1]) > 4.0 && free {
+            placed.push(area);
+            d.text(left.0, left.1, &text, Font::Regular, 7.0, Align::Left, INK);
         }
     }
     for e in els {

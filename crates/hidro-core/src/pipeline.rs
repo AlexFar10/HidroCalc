@@ -111,16 +111,20 @@ pub fn simultaneous_fires(p: &ProjectData) -> usize {
 
 /// Calculul hidraulic al tuturor tronsoanelor (debite, diametre, pierderi).
 /// Rezultatele se scriu direct în tronsoanele proiectului; calculul e idempotent (a doua
-/// rulare nu mai schimbă nimic). La eroare tronsoanele rămân neschimbate.
+/// rulare nu mai schimbă nimic). La eroare rezultatele se golesc: cifrele vechi ar părea bune.
 pub fn compute_network(p: &mut ProjectData) -> Result<(), NetworkError> {
     let bad = invalid_network_constants(p);
     if !bad.is_empty() {
+        network::clear_results(&mut p.network_sections);
         return Err(NetworkError::InvalidConstants(bad));
     }
     let fires = simultaneous_fires(p);
     let c = &p.network_constants;
     let constants = network::NetworkConstants { roughness: c.roughness, viscosity: c.viscosity, economic_velocity: c.economic_velocity };
-    network::calculate_sections_in_place(&mut p.network_sections, &constants, p.hydrants.debit_hydrant, fires).map_err(|_| NetworkError::Cycle)
+    network::calculate_sections_in_place(&mut p.network_sections, &constants, p.hydrants.debit_hydrant, fires).map_err(|_| {
+        network::clear_results(&mut p.network_sections);
+        NetworkError::Cycle
+    })
 }
 
 #[cfg(test)]
@@ -164,8 +168,15 @@ mod tests {
 
         p.network_sections[0].parent_section_id = Some("b".into());
         assert_eq!(compute_network(&mut p), Err(NetworkError::Cycle));
-        assert_eq!(p.network_sections[1], first[1], "la eroare tronsoanele rămân neschimbate");
+        let b = &p.network_sections[1];
+        assert_eq!((b.q_c, b.d_std_ext, b.v_real, b.h_tot), (0.0, 0.0, 0.0, 0.0), "la eroare nu rămân cifre vechi");
+        assert_eq!((b.length, b.q_extern, b.has_hydrant), (150.0, 1.5, true), "datele introduse se păstrează");
         p.network_constants.viscosity = 0.0;
         assert!(matches!(compute_network(&mut p), Err(NetworkError::InvalidConstants(_))));
+        // După corectare totul revine.
+        p.network_constants.viscosity = 0.000_001_31;
+        p.network_sections[0].parent_section_id = None;
+        compute_network(&mut p).unwrap();
+        assert_eq!(p.network_sections, first);
     }
 }

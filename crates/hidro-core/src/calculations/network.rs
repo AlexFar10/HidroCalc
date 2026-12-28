@@ -335,6 +335,34 @@ pub enum HydraulicError {
     CycleDetected,
 }
 
+/// Golește rezultatele, fără să atingă datele introduse.
+pub fn clear_results(sections: &mut [NetworkSection]) {
+    let empty = NetworkSection::default();
+    for s in sections {
+        for (v, e) in [
+            (&mut s.q_own, empty.q_own),
+            (&mut s.q_ie, empty.q_ie),
+            (&mut s.q_f, empty.q_f),
+            (&mut s.q_i, empty.q_i),
+            (&mut s.q_c, empty.q_c),
+            (&mut s.d_calc, empty.d_calc),
+            (&mut s.d_std_ext, empty.d_std_ext),
+            (&mut s.d_std_int, empty.d_std_int),
+            (&mut s.v_real, empty.v_real),
+            (&mut s.re, empty.re),
+            (&mut s.d_over_k, empty.d_over_k),
+            (&mut s.lambda, empty.lambda),
+            (&mut s.h_lin, empty.h_lin),
+            (&mut s.h_loc, empty.h_loc),
+            (&mut s.h_tot, empty.h_tot),
+            (&mut s.slope, empty.slope),
+        ] {
+            *v = e;
+        }
+        s.regime.clone_from(&empty.regime);
+    }
+}
+
 /// Calculul hidraulic al tuturor tronsoanelor, scris direct în ele (debite, diametre, pierderi).
 /// La eroare tronsoanele rămân neschimbate.
 pub fn calculate_sections_in_place(sections: &mut [NetworkSection], constants: &NetworkConstants, hydrant_flow_ls: f64, fires: usize) -> Result<(), HydraulicError> {

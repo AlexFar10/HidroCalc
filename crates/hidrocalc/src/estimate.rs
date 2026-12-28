@@ -22,12 +22,13 @@ pub fn price_of(prices: &serde_json::Map<String, Value>, it: &quantities::Quanti
     prices.get(&it.key).or_else(|| prices.get(&it.denumire)).and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-/// Valoarea totală a devizului (fără TVA), din prețurile salvate.
-pub fn total_cost(p: &ProjectData, r: &ProjectResults, t: &I18n) -> f64 {
+/// Valoarea totală a devizului (fără TVA), din prețurile salvate, și câte articole nu au preț.
+fn total_cost(p: &ProjectData, r: &ProjectResults, t: &I18n) -> (f64, usize) {
     let tr = |k: &str, a: &[(&str, &str)]| t.tf(k, a);
     let q = quantities::build(p, &p.network_sections, Some(&r.reservoir), &tr);
     let pr = prices(p);
-    q.items.iter().map(|i| i.cantitate * price_of(&pr, i)).sum()
+    let unpriced = q.items.iter().filter(|i| price_of(&pr, i) == 0.0).count();
+    (q.items.iter().map(|i| i.cantitate * price_of(&pr, i)).sum(), unpriced)
 }
 
 /// Deviz estimativ: cantitățile din antemăsurătoare × prețul unitar editabil.
@@ -153,13 +154,15 @@ fn reopen(p: &mut ProjectData, s: &Value) -> bool {
 fn metrics(p: &ProjectData, r: &ProjectResults, t: &I18n) -> Value {
     let secs: &[NetworkSection] = &p.network_sections;
     let v: Vec<f64> = secs.iter().map(|s| s.v_real).filter(|v| *v > 0.0).collect();
+    let (cost, unpriced) = total_cost(p, r, t);
     json!({
         "length": secs.iter().map(|s| s.length).sum::<f64>(),
         "criticalLoss": hidro_core::check::check_network(p, r).critical.map(|c| c.head_loss),
         "vMin": v.iter().cloned().fold(f64::MAX, f64::min),
         "vMax": v.iter().cloned().fold(0.0, f64::max),
         "outOfRange": secs.iter().filter(|s| s.needs_attention()).count(),
-        "cost": total_cost(p, r, t),
+        "cost": cost,
+        "unpriced": unpriced,
     })
 }
 
@@ -192,7 +195,7 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
         ui.add_space(6.0);
         let mut remove = None;
         egui::ScrollArea::horizontal().id_salt("variants_grid_scroll").auto_shrink([false, true]).show(ui, |ui| {
-            egui::Grid::new("variants_grid").striped(true).spacing([18.0, 4.0]).show(ui, |ui| {
+            egui::Grid::new("variants_grid").striped(true).spacing([18.0, 10.0]).show(ui, |ui| {
                 for h in ["variants.name", "variants.length", "variants.headloss", "variants.vRange", "variants.outOfRange", "variants.cost", "", " "] {
                     ui.label(RichText::new(if h.trim().is_empty() { "" } else { t.t(h) }).size(12.0).strong().color(pl.muted));
                 }
@@ -208,15 +211,22 @@ pub fn variants_card(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResu
                     ui.label(RichText::new(format!("{} – {} m/s", fmt(if vmin == f64::MAX { 0.0 } else { vmin }, 2), fmt(num(v, "vMax"), 2))).monospace());
                     let bad = num(v, "outOfRange") as usize;
                     ui.label(RichText::new(bad.to_string()).monospace().color(if bad > 0 { pl.danger } else { pl.ink }));
-                    ui.label(RichText::new(fmt(num(v, "cost"), 0)).monospace());
+                    // Un cost cu prețuri lipsă ar părea mai mic decât este.
+                    match num(v, "unpriced") as usize {
+                        0 => ui.label(RichText::new(fmt(num(v, "cost"), 0)).monospace()),
+                        n => {
+                            let known = if num(v, "cost") > 0.0 { format!("{} + ", fmt(num(v, "cost"), 0)) } else { String::new() };
+                            ui.label(RichText::new(format!("{known}{}", t.tf("variants.unpriced", &[("n", &n.to_string())]))).color(pl.warning)).on_hover_text(t.t("variants.unpricedTip"))
+                        }
+                    };
                     if v.get("snapshot").is_some() {
-                        if ui.small_button(t.t("variants.open")).on_hover_text(t.t("variants.openTip")).clicked() {
+                        if w::secondary_button(ui, t.t("variants.open")).on_hover_text(t.t("variants.openTip")).clicked() {
                             open = Some(i);
                         }
                     } else {
                         ui.label(RichText::new("-").color(pl.muted)).on_hover_text(t.t("variants.notOpenable"));
                     }
-                    if ui.small_button("✕").on_hover_text(t.t("variants.remove")).clicked() {
+                    if w::secondary_button(ui, "✕").on_hover_text(t.t("variants.remove")).clicked() {
                         remove = Some(i);
                     }
                     ui.end_row();
@@ -332,12 +342,13 @@ mod tests {
         let items = quantities::build(&p, &p.network_sections, Some(&r.reservoir), &tr).items;
         // Un preț salvat de o versiune veche (după denumire) se folosește în continuare.
         p.network_canvas_settings.set(PRICES, json!({ items[0].denumire.clone(): 10.0 }));
-        assert!((total_cost(&p, &r, &ro) - items[0].cantitate * 10.0).abs() < 1e-6);
+        assert!((total_cost(&p, &r, &ro).0 - items[0].cantitate * 10.0).abs() < 1e-6);
+        assert_eq!(total_cost(&p, &r, &ro).1, items.len() - 1, "articolele fără preț se numără");
 
         let by_key: serde_json::Map<String, Value> = items.iter().map(|i| (i.key.clone(), json!(10.0))).collect();
         p.network_canvas_settings.set(PRICES, Value::Object(by_key));
         let total = total_cost(&p, &r, &ro);
-        assert!(total > 0.0);
+        assert!(total.0 > 0.0 && total.1 == 0, "{total:?}");
         assert_eq!(total, total_cost(&p, &r, &en));
         p.consumers.inhabitants = 5000.0; // alt volum de rezervor
         assert_eq!(total, total_cost(&p, &hidro_core::pipeline::compute(&p), &ro));

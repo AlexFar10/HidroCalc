@@ -99,7 +99,7 @@ pub(super) fn bounds(level: &[SchemaElement]) -> Option<Rect> {
 
 /// Zoom-ul și deplasarea (față de colțul lui `rect`) care arată tot dreptunghiul `bb`.
 pub(super) fn fit_view(bb: Rect, rect: Rect) -> (f32, Vec2) {
-    let zoom = (rect.width() / bb.width().max(1.0)).min(rect.height() / bb.height().max(1.0)).clamp(ZOOM_MIN, 4.0);
+    let zoom = (rect.width() / bb.width().max(1.0)).min(rect.height() / bb.height().max(1.0)).clamp(1e-4, 4.0);
     (zoom, rect.size() / 2.0 - bb.center().to_vec2() * zoom)
 }
 

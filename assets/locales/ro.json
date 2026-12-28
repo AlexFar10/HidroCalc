@@ -719,7 +719,9 @@
     "issueNetworkOne": "Dimensionare: 1 avertisment de verificat",
     "issueNetworkMany": "Dimensionare: {{n}} avertismente de verificat",
     "updateTable": "Actualizează din desen",
-    "fix": "Rezolvă →"
+    "fix": "Rezolvă →",
+    "velocityOne": "! Viteză de verificat la 1 tronson",
+    "velocityMany": "! Viteză de verificat la {{n}} tronsoane"
   },
   "variants": {
     "title": "Variante",
@@ -737,7 +739,9 @@
     "open": "Deschide",
     "openTip": "Înlocuiește rețeaua curentă cu cea din variantă. Rețeaua curentă se păstrează ca variantă.",
     "notOpenable": "Varianta a fost salvată doar cu indicatori, de o versiune mai veche.",
-    "before": "Înainte de „{{name}}”"
+    "before": "Înainte de „{{name}}”",
+    "unpriced": "{{n}} fără preț",
+    "unpricedTip": "Articolele fără preț nu intră în cost, deci variantele nu se pot compara încă. Completați prețurile în Deviz, apoi salvați varianta din nou."
   },
   "profile": {
     "title": "Profil longitudinal",

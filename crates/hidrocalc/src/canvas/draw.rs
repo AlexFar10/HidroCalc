@@ -90,15 +90,15 @@ pub(super) fn draw_grid(painter: &egui::Painter, rect: Rect, o: Pos2, step: f32,
 }
 
 /// Desenează un element al schemei. `sp` = lume → ecran; `sc` = mărimea simbolurilor pe ecran,
-/// `vs` = factorul lor de vizibilitate, `z` = zoom, `de` = diametrul exterior al tronsonului.
+/// `vs` = factorul lor de vizibilitate, `z` = zoom. Etichetele tronsoanelor: [`draw_label`].
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_element(painter: &egui::Painter, cl: Colors, el: &SchemaElement, sel: bool, de: Option<f64>, warn: bool, sp: impl Fn(Pos2) -> Pos2 + Copy, sc: f32, vs: f32, z: f32, mpp: f64) {
+pub(super) fn draw_element(painter: &egui::Painter, cl: Colors, el: &SchemaElement, sel: bool, warn: bool, sp: impl Fn(Pos2) -> Pos2 + Copy, sc: f32, vs: f32, z: f32) {
     let (x, y) = (el.x as f32, el.y as f32);
     let off = Vec2::new(el.label_offset_x.unwrap_or(0.0) as f32, el.label_offset_y.unwrap_or(0.0) as f32);
     match el.kind {
         SchemaKind::Tronson => {
             let base = if warn { cl.red } else { parse_color(el.color.as_deref(), cl).unwrap_or(cl.tronson) };
-            draw_tronson(painter, cl, el, sp, sc, vs, mpp, base, sel, de, off);
+            draw_tronson(painter, cl, el, sp, sc, base, sel);
         }
         SchemaKind::Rezervor | SchemaKind::Sursa => {
             let color = if el.kind == SchemaKind::Rezervor { cl.rezervor } else { cl.sub_brd };
@@ -244,7 +244,7 @@ pub(super) fn sketch_elements(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_tronson(painter: &egui::Painter, cl: Colors, el: &SchemaElement, sp: impl Fn(Pos2) -> Pos2, sc: f32, vs: f32, mpp: f64, color: Color32, selected: bool, de: Option<f64>, off: Vec2) {
+pub(super) fn draw_tronson(painter: &egui::Painter, cl: Colors, el: &SchemaElement, sp: impl Fn(Pos2) -> Pos2, sc: f32, color: Color32, selected: bool) {
     let world: Vec<Pos2> = el.path().iter().map(|q| Pos2::new(q.0 as f32, q.1 as f32)).collect();
     if el.path_length() < 2.0 {
         return;
@@ -263,18 +263,62 @@ pub(super) fn draw_tronson(painter: &egui::Painter, cl: Colors, el: &SchemaEleme
     for q in [path[0], path[path.len() - 1]] {
         node(painter, cl, q, sc);
     }
+}
 
-    if let Some(label) = &el.label {
-        let shown = el.override_length.unwrap_or(el.path_length() * mpp);
-        let text = match de.filter(|d| *d > 0.0) {
-            Some(d) => format!("{label} · De {} · {}", w::fmt(d, 0), format_dist(shown)),
-            None => format!("{label} · {}", format_dist(shown)),
-        };
+/// Eticheta unui tronson: denumirea, diametrul și lungimea sau, dacă nu încap, doar denumirea.
+/// Nu se scrie peste cele din `placed`; ca să apară, desenul se mărește.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_label(painter: &egui::Painter, cl: Colors, el: &SchemaElement, sp: impl Fn(Pos2) -> Pos2, sc: f32, vs: f32, mpp: f64, selected: bool, de: Option<f64>, placed: &mut Vec<Rect>) {
+    let Some(label) = el.label.as_ref().filter(|_| el.path_length() >= 2.0) else { return };
+    let path: Vec<Pos2> = el.path().iter().map(|q| sp(Pos2::new(q.0 as f32, q.1 as f32))).collect();
+    let (mid, dir) = path_middle(&path);
+    let off = Vec2::new(el.label_offset_x.unwrap_or(0.0) as f32, el.label_offset_y.unwrap_or(0.0) as f32);
+    let shown = el.override_length.unwrap_or(el.path_length() * mpp);
+    let full = match de.filter(|d| *d > 0.0) {
+        Some(d) => format!("{label} · De {} · {}", w::fmt(d, 0), format_dist(shown)),
+        None => format!("{label} · {}", format_dist(shown)),
+    };
+    // O conductă scurtă pe ecran are doar denumirea: eticheta întreagă ar acoperi vecinele.
+    let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+    for (text, whole) in [(full, true), (label.clone(), false)] {
         let galley = painter.layout_no_wrap(text, w::medium(13.0 * sc), Color32::WHITE);
         let size = galley.size() + Vec2::new(18.0, 9.0) * sc;
         let at = mid + label_shift(dir, size.x / 2.0 / sc) * sc + off * (sc / vs);
         let r = Rect::from_center_size(at, size);
+        if !selected && (whole && length < size.x * 0.5 || placed.iter().any(|o| o.intersects(r))) {
+            continue;
+        }
         painter.rect(r, CornerRadius::same((7.0 * sc).min(60.0) as u8), if selected { rgb(0x1F5F99) } else { cl.pill }, Stroke::NONE, egui::StrokeKind::Inside);
         painter.galley(r.min + Vec2::new(9.0, 4.5) * sc, galley, Color32::WHITE);
+        placed.push(r);
+        return;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// În rețelele dese etichetele nu se calcă; cea aleasă apare oricum.
+    #[test]
+    fn labels_do_not_overlap() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let mut placed = Vec::new();
+            for i in 0..40 {
+                let y = i as f64 * 6.0;
+                let el = SchemaElement { kind: SchemaKind::Tronson, x: 0.0, y, x2: Some(300.0), y2: Some(y), label: Some(format!("Tr{i}")), ..Default::default() };
+                draw_label(ui.painter(), Colors::new(false), &el, |q| q, 1.0, 1.0, 0.26, false, Some(110.0), &mut placed);
+            }
+            assert!(placed.len() > 3 && placed.len() < 40, "{}", placed.len());
+            assert!(placed.iter().enumerate().all(|(i, a)| placed[i + 1..].iter().all(|b| !a.intersects(*b))));
+            let n = placed.len();
+            let el = SchemaElement { kind: SchemaKind::Tronson, x2: Some(300.0), y2: Some(0.0), label: Some("Ales".into()), ..Default::default() };
+            draw_label(ui.painter(), Colors::new(false), &el, |q| q, 1.0, 1.0, 0.26, true, None, &mut placed);
+            assert_eq!(placed.len(), n + 1);
+        });
+        out.textures_delta.clear();
     }
 }

@@ -779,7 +779,9 @@
     "issueNetworkOne": "Sizing: 1 warning to check",
     "issueNetworkMany": "Sizing: {{n}} warnings to check",
     "updateTable": "Update from drawing",
-    "fix": "Fix →"
+    "fix": "Fix →",
+    "velocityOne": "! Velocity to check in 1 section",
+    "velocityMany": "! Velocity to check in {{n}} sections"
   },
   "variants": {
     "title": "Variants",
@@ -797,7 +799,9 @@
     "open": "Open",
     "openTip": "Replaces the current network with the one in the variant. The current network is kept as a variant.",
     "notOpenable": "This variant was saved with indicators only, by an older version.",
-    "before": "Before “{{name}}”"
+    "before": "Before “{{name}}”",
+    "unpriced": "{{n}} without a price",
+    "unpricedTip": "Items without a price are not in the cost, so the variants cannot be compared yet. Fill in the prices under Cost, then save the variant again."
   },
   "profile": {
     "title": "Longitudinal profile",

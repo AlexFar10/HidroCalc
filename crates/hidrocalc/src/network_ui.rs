@@ -129,7 +129,10 @@ impl ExportId {
 pub fn error_text(t: &I18n, e: &NetworkError) -> String {
     match e {
         NetworkError::Cycle => t.t("errors.ERR_CYCLE_DETECTED").to_string(),
-        NetworkError::InvalidConstants(c) => format!("{} {}", t.t("native.invalidConstants"), c.join(", ")),
+        NetworkError::InvalidConstants(c) => {
+            let names: Vec<&str> = c.iter().map(|k| t.t(&format!("step8.{k}"))).collect();
+            format!("{} {}", t.t("native.invalidConstants"), names.join(", "))
+        }
     }
 }
 
