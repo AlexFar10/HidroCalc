@@ -1,5 +1,5 @@
-//! Paleta de culori a aplicației: „grafit și oțel” — griuri neutre cu un singur accent stins;
-//! culorile vii rămân pentru avertismente și probleme.
+//! Paleta de culori a aplicației: grafit, cu albastrul apei ca singur accent; culorile vii rămân
+//! pentru avertismente și probleme.
 
 use eframe::egui::{self, Color32, CornerRadius, Stroke, Visuals};
 
@@ -23,6 +23,32 @@ pub struct Palette {
     pub danger_soft: Color32,
     pub warning: Color32,
     pub warning_soft: Color32,
+    /// Textele „în regulă”.
+    pub ok: Color32,
+}
+
+/// Culorile desenelor din pagini (rezervor, hidrant, traseul apei).
+#[derive(Debug, Clone, Copy)]
+pub struct Art {
+    pub sky: Color32,
+    pub earth: Color32,
+    pub grass: Color32,
+    pub water: Color32,
+    pub water_deep: Color32,
+    pub wall: Color32,
+    pub outline: Color32,
+    pub roof: Color32,
+    /// Coloanele secundare ale graficelor.
+    pub quiet: Color32,
+}
+
+pub fn art(ctx: &egui::Context) -> Art {
+    let (water, water_deep) = (hex(0x3F8FC9), hex(0x1F5F99));
+    if ctx.global_style().visuals.dark_mode {
+        Art { sky: hex(0x1A2A36), earth: hex(0x4A4336), grass: hex(0x7F9A66), water, water_deep, wall: hex(0x2C343A), outline: hex(0x95A1AA), roof: hex(0x67747E), quiet: hex(0x34566F) }
+    } else {
+        Art { sky: hex(0xDCEAF3), earth: hex(0xC6B695), grass: hex(0x6F8A55), water, water_deep, wall: hex(0xF4F6F7), outline: hex(0x66737D), roof: hex(0x7C8A95), quiet: hex(0xA9C6DC) }
+    }
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -30,43 +56,45 @@ const fn hex(rgb: u32) -> Color32 {
 }
 
 pub const LIGHT: Palette = Palette {
-    bg: hex(0xECEDEE),
-    panel: hex(0xF8F8F7),
-    panel2: hex(0xE3E5E7),
-    border: hex(0xD0D4D7),
-    border_strong: hex(0xB4BABF),
-    field: hex(0x83898F),
+    bg: hex(0xECEEEF),
+    panel: hex(0xFBFBFA),
+    panel2: hex(0xE1E5E8),
+    border: hex(0xCFD5D9),
+    border_strong: hex(0xB0B8BE),
+    field: hex(0x858D94),
     ink: hex(0x1B1E21),
-    ink2: hex(0x33383D),
-    muted: hex(0x535A61),
-    accent: hex(0x3E5C76),
+    ink2: hex(0x33393F),
+    muted: hex(0x535B63),
+    accent: hex(0x2F6690),
     accent_fg: hex(0xFFFFFF),
-    accent_soft: hex(0xDBE2E8),
-    accent_ring: hex(0xA7B6C3),
+    accent_soft: hex(0xD3E2ED),
+    accent_ring: hex(0x9DBAD0),
     danger: hex(0xA3433C),
-    danger_soft: hex(0xEEDDDA),
-    warning: hex(0x765A22),
-    warning_soft: hex(0xEFE7D6),
+    danger_soft: hex(0xF3DFDC),
+    warning: hex(0x735410),
+    warning_soft: hex(0xF5EBD3),
+    ok: hex(0x2A6349),
 };
 
 pub const DARK: Palette = Palette {
-    bg: hex(0x16181A),
-    panel: hex(0x1E2124),
-    panel2: hex(0x282C30),
-    border: hex(0x33383D),
-    border_strong: hex(0x454B52),
-    field: hex(0x767E87),
-    ink: hex(0xE6E8EA),
-    ink2: hex(0xCBCFD3),
-    muted: hex(0x9EA5AC),
-    accent: hex(0x8FA9BF),
-    accent_fg: hex(0x14181C),
-    accent_soft: hex(0x2B343C),
-    accent_ring: hex(0x4A5C6B),
-    danger: hex(0xD0928C),
-    danger_soft: hex(0x332726),
-    warning: hex(0xC4AA78),
-    warning_soft: hex(0x2F2A20),
+    bg: hex(0x16191B),
+    panel: hex(0x1F2326),
+    panel2: hex(0x2A2F33),
+    border: hex(0x353B40),
+    border_strong: hex(0x4A5259),
+    field: hex(0x737C84),
+    ink: hex(0xECEEF0),
+    ink2: hex(0xD3D7DB),
+    muted: hex(0xA6AEB5),
+    accent: hex(0x84B4D8),
+    accent_fg: hex(0x0F1519),
+    accent_soft: hex(0x25394A),
+    accent_ring: hex(0x45647C),
+    danger: hex(0xE09A93),
+    danger_soft: hex(0x3A2826),
+    warning: hex(0xDDBB74),
+    warning_soft: hex(0x362D1B),
+    ok: hex(0x8CC7A8),
 };
 
 /// Varianta cu contrast ridicat (WCAG AAA ≥ 7:1 pentru text).
@@ -80,14 +108,15 @@ pub const LIGHT_HC: Palette = Palette {
     ink: hex(0x0A0B0D),
     ink2: hex(0x16191C),
     muted: hex(0x33383D),
-    accent: hex(0x1F3F5B),
+    accent: hex(0x173F61),
     accent_fg: hex(0xFFFFFF),
-    accent_soft: hex(0xD5DEE6),
-    accent_ring: hex(0x1F3F5B),
+    accent_soft: hex(0xCFE0EC),
+    accent_ring: hex(0x173F61),
     danger: hex(0x8A1F1C),
     danger_soft: hex(0xF7D9D8),
-    warning: hex(0x6B4A00),
+    warning: hex(0x5E4000),
     warning_soft: hex(0xF6E8C4),
+    ok: hex(0x14492F),
 };
 
 pub const DARK_HC: Palette = Palette {
@@ -100,14 +129,15 @@ pub const DARK_HC: Palette = Palette {
     ink: hex(0xFFFFFF),
     ink2: hex(0xF0F2F4),
     muted: hex(0xCDD2D7),
-    accent: hex(0xBCD0E2),
+    accent: hex(0xB5DAF5),
     accent_fg: hex(0x000000),
-    accent_soft: hex(0x2A343D),
-    accent_ring: hex(0xBCD0E2),
+    accent_soft: hex(0x1F3547),
+    accent_ring: hex(0xB5DAF5),
     danger: hex(0xFF9A94),
     danger_soft: hex(0x3A1210),
     warning: hex(0xFFD27A),
     warning_soft: hex(0x3A2A08),
+    ok: hex(0xA6E8C6),
 };
 
 static HIGH_CONTRAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -157,7 +187,7 @@ fn visuals(p: &Palette, dark: bool) -> Visuals {
     v.window_shadow = egui::epaint::Shadow::NONE;
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(if dark { 90 } else { 30 }) };
 
-    let r = CornerRadius::same(7);
+    let r = CornerRadius::same(8);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = p.panel;
     w.noninteractive.weak_bg_fill = p.panel;
@@ -213,15 +243,15 @@ pub fn install(ctx: &egui::Context) {
         s.interaction.tooltip_delay = 0.1;
         s.interaction.show_tooltips_only_when_still = false;
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(12.0, 6.0);
-        s.spacing.interact_size.y = 30.0;
+        s.spacing.button_padding = egui::vec2(14.0, 8.0);
+        s.spacing.interact_size.y = 34.0;
         s.spacing.icon_width = 18.0;
         s.spacing.icon_spacing = 8.0;
         s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.5));
         s.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(14.5));
         s.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
         s.text_styles.insert(egui::TextStyle::Monospace, egui::FontId::monospace(13.0));
-        s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
+        s.text_styles.insert(egui::TextStyle::Heading, egui::FontId::proportional(23.0));
     });
 }
 
@@ -262,6 +292,9 @@ mod contrast_tests {
                 ("accent_fg/accent", p.accent_fg, p.accent),
                 ("danger/panel", p.danger, p.panel),
                 ("warning/panel", p.warning, p.panel),
+                ("warning/warning_soft", p.warning, p.warning_soft),
+                ("ok/panel", p.ok, p.panel),
+                ("ok/bg", p.ok, p.bg),
                 ("ink/accent_soft", p.ink, p.accent_soft),
             ];
             for (n, fg, bg) in pairs {

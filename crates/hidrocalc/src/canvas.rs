@@ -52,27 +52,34 @@ struct Colors {
     sub_fill: Color32,
     sub_brd: Color32,
     sub_text: Color32,
-    q: Color32,
+    /// Textele și contururile neutre.
+    ink: Color32,
+    /// Conturul din jurul conductelor, ca să se vadă și peste hartă.
+    casing: Color32,
+    /// Fundalul etichetelor de pe conducte.
+    pill: Color32,
 }
 
 impl Colors {
     fn new(dark: bool) -> Self {
         let c = |light: u32, dark_c: u32| rgb(if dark { dark_c } else { light });
         Self {
-            bg: c(0xFBFBFA, 0x1A1C1E),
-            tronson: c(0x1A1A1A, 0xD9DCDF),
-            red: c(0xB93A32, 0xDB8A82),
-            rezervor: c(0x2F6480, 0x86AEC2),
-            hidrant: c(0x6B5B8C, 0xA99BC0),
+            bg: c(0xFBFBFA, 0x16191B),
+            tronson: c(0x1F5F99, 0x84B4D8),
+            red: c(0xC23A30, 0xE58A80),
+            rezervor: c(0x1F5F99, 0x5BA3D9),
+            hidrant: c(0xB8433B, 0xE08D86),
             camin_g: c(0x3F5F86, 0x8AA3C0),
             camin_a: c(0x5F82A6, 0x9DB5CC),
-            selected: c(0xB7791F, 0xD0A557),
-            grid: c(0xE4E6E8, 0x2A2E32),
-            snap: c(0x4A7396, 0x8AAAC4),
+            selected: c(0x1F5F99, 0x84B4D8),
+            grid: c(0xE1E5E8, 0x24292D),
+            snap: c(0xB7791F, 0xDDBB74),
             sub_fill: c(0xF1F4F3, 0x1E2726),
             sub_brd: c(0x4F7F79, 0x7BA39D),
             sub_text: c(0x3F6B65, 0x9ABBB6),
-            q: c(0x3C618A, 0x93AEC9),
+            ink: c(0x1B1E21, 0xECEEF0),
+            casing: c(0xFFFFFF, 0x16191B),
+            pill: c(0x1B1E21, 0x343B40),
         }
     }
 }
@@ -106,6 +113,12 @@ pub enum Tool {
     Text,
     Measure,
     Eraser,
+}
+
+/// Numele scurt al unui instrument.
+fn tool_name(t: &I18n, key: &str) -> &'static str {
+    let short = if matches!(key, "rezervor" | "sursa") { key.to_string() } else { format!("{key}Short") };
+    t.t(&format!("canvas.tools.{short}"))
 }
 
 impl Tool {
@@ -344,38 +357,18 @@ impl CanvasUi {
         ((s - origin - self.pan) / self.zoom).to_pos2()
     }
 
-    /// Încadrează schema în zona vizibilă (la prima afișare și la „Încadrează”).
+    /// Încadrează schema în zona vizibilă (la prima afișare și la „Încadrează”), ferind panourile
+    /// de deasupra desenului.
     fn fit(&mut self, level: &[SchemaElement], rect: Rect) {
-        let mut pts: Vec<Pos2> = Vec::new();
-        for e in level {
-            let (x, y) = (e.x as f32, e.y as f32);
-            pts.push(Pos2::new(x, y));
-            match e.kind {
-                SchemaKind::Tronson => {
-                    pts.extend(e.path().iter().map(|q| Pos2::new(q.0 as f32, q.1 as f32)));
-                }
-                SchemaKind::Rezervor | SchemaKind::Sursa => {
-                    let (w, h) = (e.w.map_or(BOX_W, |v| v as f32), e.h.map_or(BOX_H, |v| v as f32));
-                    pts.push(Pos2::new(x - w / 2.0, y - h));
-                    pts.push(Pos2::new(x + w / 2.0, y + 20.0));
-                }
-                SchemaKind::Subsistem => {
-                    let (w, h) = (e.w.map_or(SUB_W, |v| v as f32), e.h.map_or(SUB_H, |v| v as f32));
-                    pts.push(Pos2::new(x - w / 2.0, y - h / 2.0));
-                    pts.push(Pos2::new(x + w / 2.0, y + h / 2.0));
-                }
-                _ => {}
-            }
-        }
-        if pts.is_empty() {
+        let inner = if self.capturing || rect.width() < 500.0 { rect } else { Rect::from_min_max(rect.min + Vec2::new(24.0, 84.0), rect.max - Vec2::new(24.0, 34.0)) };
+        let Some(bb) = bounds(level) else {
             self.zoom = 1.0;
             self.pan = Vec2::new(60.0, rect.height() / 2.0);
             return;
-        }
+        };
         // Marginea acoperă simbolurile și etichetele, care au dimensiune fixă pe ecran.
-        let bb = Rect::from_points(&pts).expand(90.0);
-        self.zoom = (rect.width() / bb.width()).min(rect.height() / bb.height()).clamp(ZOOM_MIN, 4.0);
-        self.pan = rect.size() / 2.0 - bb.center().to_vec2() * self.zoom;
+        (self.zoom, self.pan) = fit_view(bb.expand(90.0), inner);
+        self.pan += inner.min - rect.min;
     }
 
     fn snap(&self, p: &ProjectData, level: &[SchemaElement], world: Pos2, exclude: Option<&str>) -> (Pos2, bool) {
@@ -768,8 +761,20 @@ impl CanvasUi {
         }
     }
 
-    /// `height` = înălțimea zonei de desen (reglabilă, vezi `network_ui::area_height`).
-    pub fn ui(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, height: f32) {
+    /// Dalele hărții, dacă proiectul are hartă: create la nevoie, cu cele sosite preluate.
+    fn poll_tiles(&mut self, ctx: &egui::Context, p: &ProjectData) {
+        if crate::map_ui::anchor(p).is_none() {
+            return;
+        }
+        if self.tiles.as_ref().is_some_and(|c| c.source() != &self.map.source) {
+            self.tiles = None;
+        }
+        let source = &self.map.source;
+        self.tiles.get_or_insert_with(|| crate::tiles::TileCache::new(ctx, source.clone())).poll(ctx);
+    }
+
+    /// Desenul, pe toată suprafața `rect`.
+    pub fn ui(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, rect: Rect) {
         self.map.poll(p);
         self.offline_text = t.t("native.mapOffline");
         if self.selected.is_none() {
@@ -781,16 +786,8 @@ impl CanvasUi {
         if self.tool != Tool::Measure {
             self.measure.clear();
         }
-        if crate::map_ui::anchor(p).is_some() {
-            let ctx = ui.ctx().clone();
-            if self.tiles.as_ref().is_some_and(|c| c.source() != &self.map.source) {
-                self.tiles = None;
-            }
-            let source = &self.map.source;
-            self.tiles.get_or_insert_with(|| crate::tiles::TileCache::new(&ctx, source.clone())).poll(&ctx);
-        }
-        self.breadcrumb(ui, t, p);
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click_and_drag());
+        self.poll_tiles(&ui.ctx().clone(), p);
+        let resp = ui.allocate_rect(rect, Sense::click_and_drag());
         // La redimensionarea zonei, centrul vederii rămâne pe loc.
         if self.last_rect.is_positive() && self.last_rect.size() != rect.size() && self.fitted {
             self.pan += (rect.size() - self.last_rect.size()) / 2.0;
@@ -804,7 +801,7 @@ impl CanvasUi {
         self.interact(ui, &resp, rect, p);
         self.expand_groups(p);
         if let Some(tool) = resp.dnd_release_payload::<Tool>() {
-            // Componentă trasă din paletă: se plasează unde a fost lăsată.
+            // Componentă trasă din bară: se plasează unde a fost lăsată.
             if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
                 let wp = self.to_world(rect.min, pos);
                 self.tool = *tool;
@@ -814,14 +811,103 @@ impl CanvasUi {
         self.paint(ui, rect, p, &resp);
         self.context_menu(&resp, t, p);
         w::describe(&resp, egui::Role::Canvas, t.t("canvas.a11yLabel"));
-        crate::map_ui::info_bar(ui, t, p);
-        self.properties(ui, t, p);
         // Numele tronsoanelor de calcul urmează etichetele din desen.
         schema::sync_section_names(&p.network_schema, &mut p.network_sections);
         // Ancora nouă se pune în punctul din centrul vederii curente.
         let center = self.to_world(rect.min, rect.center());
         let live = crate::map_ui::View { origin: rect.min, pan: self.pan, zoom: self.zoom };
         self.map.view = Some(((center.x as f64, center.y as f64), live));
+    }
+
+    /// Rețeaua în mic, fără interacțiune: încadrată toată sau în jurul tronsonului de calcul
+    /// `focus`, cu harta dedesubt dacă `map`.
+    pub fn preview(&mut self, ui: &Ui, rect: Rect, p: &ProjectData, map: bool, focus: Option<&str>) {
+        let painter = ui.painter_at(rect);
+        let anchor = crate::map_ui::anchor(p).filter(|_| map);
+        let dark = ui.visuals().dark_mode && anchor.is_none();
+        let cl = Colors::new(dark);
+        painter.rect_filled(rect, 0.0, cl.bg);
+        let Some(all) = bounds(&p.network_schema) else { return };
+        let index = schema::SectionIndex::new(&p.network_sections);
+        let is_focus = |e: &SchemaElement| focus.is_some() && index.get(e).map(|s| s.id.as_str()) == focus;
+        let target = p.network_schema.iter().find(|e| is_focus(e)).and_then(|e| bounds(std::slice::from_ref(e)));
+        // Tronsonul ales se vede cu vecinii lui.
+        let bb = target.map_or(all.expand(all.size().max_elem() * 0.06 + 30.0), |b| b.expand(b.size().max_elem() * 0.35 + 60.0).intersect(all.expand(120.0)));
+        let (zoom, pan) = fit_view(bb, rect);
+        let view = crate::map_ui::View { origin: rect.min, pan, zoom };
+        if let Some(a) = anchor {
+            self.poll_tiles(&ui.ctx().clone(), p);
+            if let Some(tiles) = &mut self.tiles {
+                crate::map_ui::draw_tiles(&painter, rect, view, &a, crate::map_ui::rotation(p), crate::map_ui::opacity(p), tiles);
+            }
+        }
+        let colors = |e: &SchemaElement| index.get(e).and_then(|s| self.tints.colors.get(&s.id)).copied();
+        sketch_elements(&painter, cl, &p.network_schema, |q| rect.min + pan + q.to_vec2() * zoom, (rect.width() / 420.0).clamp(0.7, 1.3), colors, is_focus);
+    }
+
+    /// Harta localității (pasul Date generale): locul ales sau, dacă lipsește, căutarea lui.
+    pub fn locality_map(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, height: f32) {
+        self.map.poll(p);
+        let pl = pal(ui);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        w::describe(&resp, egui::Role::Image, t.t("step1.mapEmpty"));
+        let painter = ui.painter_at(rect);
+        if let Some(a) = crate::map_ui::anchor(p) {
+            self.poll_tiles(&ui.ctx().clone(), p);
+            painter.rect_filled(rect, 0.0, Color32::from_rgb(0xEC, 0xEE, 0xE8));
+            // Cam un kilometru și jumătate pe lățime, oricare ar fi scara desenului.
+            let zoom = 2f64.powf(15.4 - a.tile_zoom) as f32;
+            let mid = bounds(&p.network_schema).map_or(Pos2::new(a.world_x as f32, a.world_y as f32), |b| b.center());
+            let view = crate::map_ui::View { origin: rect.min, pan: rect.size() / 2.0 - mid.to_vec2() * zoom, zoom };
+            if let Some(tiles) = &mut self.tiles {
+                crate::map_ui::draw_tiles(&painter, rect, view, &a, crate::map_ui::rotation(p), 1.0, tiles);
+            }
+            if p.network_schema.is_empty() {
+                pin(&painter, rect.center());
+            } else {
+                sketch_elements(&painter, Colors::new(false), &p.network_schema, |q| rect.min + view.pan + q.to_vec2() * zoom, 0.8, |_| None, |_| false);
+            }
+        } else {
+            painter.rect_filled(rect, 0.0, pl.panel2);
+            draw_grid(&painter, rect, rect.min, 32.0, pl.border);
+            let inner = Rect::from_center_size(rect.center(), Vec2::new((rect.width() - 40.0).min(400.0), 300.0f32.min(rect.height())));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::top_down(egui::Align::Center)), |ui| {
+                pin(ui.painter(), inner.center_top() + Vec2::new(0.0, 72.0));
+                ui.add_space(88.0);
+                ui.label(RichText::new(t.t("step1.mapEmpty")).font(w::medium(19.0)));
+                ui.add(egui::Label::new(RichText::new(t.t("step1.mapHint")).size(14.5).color(pl.muted)).wrap());
+                ui.add_space(8.0);
+                self.map.place_search(ui, t, p, bounds(&p.network_schema).map(|b| (b.center().x as f64, b.center().y as f64)).unwrap_or_default());
+            });
+        }
+        w::round_corners(ui.painter(), rect, 12.0, pl.bg);
+        ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, pl.border), egui::StrokeKind::Inside);
+    }
+
+    /// Rețeaua pe hârtie albă, pentru previzualizarea planșei.
+    pub fn preview_sheet(&self, ui: &Ui, rect: Rect, p: &ProjectData) {
+        let Some(bb) = bounds(&p.network_schema) else { return };
+        let (zoom, pan) = fit_view(bb.expand(bb.size().max_elem() * 0.06 + 20.0), rect);
+        let to = |q: Pos2| rect.min + pan + q.to_vec2() * zoom;
+        sketch_elements(&ui.painter_at(rect), Colors::new(false), &p.network_schema, to, (rect.width() / 420.0).clamp(0.55, 1.4), |_| None, |_| false);
+    }
+
+    /// Rețeaua ca noduri legate prin linii drepte, cum o vede EPANET.
+    pub fn preview_nodes(&self, ui: &Ui, rect: Rect, p: &ProjectData) {
+        let (painter, pl) = (ui.painter_at(rect), pal(ui));
+        let Some(bb) = bounds(&p.network_schema) else { return };
+        let (zoom, pan) = fit_view(bb.expand(bb.size().max_elem() * 0.08 + 20.0), rect);
+        let to = |x: f64, y: f64| rect.min + pan + Vec2::new(x as f32, y as f32) * zoom;
+        for e in p.network_schema.iter().filter(|e| e.kind == SchemaKind::Tronson) {
+            let (a, b) = (to(e.x, e.y), to(e.x2.unwrap_or(e.x), e.y2.unwrap_or(e.y)));
+            painter.line_segment([a, b], Stroke::new(1.6, pl.muted));
+            for q in [a, b] {
+                painter.circle_filled(q, 4.0, pl.accent);
+            }
+        }
+        for e in p.network_schema.iter().filter(|e| e.kind == SchemaKind::Rezervor) {
+            painter.rect_filled(Rect::from_center_size(to(e.x, e.y), Vec2::splat(12.0)), 1.0, pl.accent);
+        }
     }
 
     /// Meniul de la click dreapta: copiere, mutare, lipire, ștergere.
@@ -905,92 +991,80 @@ impl CanvasUi {
         });
     }
 
-    /// Instrumentele, pe două coloane, lipite de desen: rămân la îndemână și în ecran complet sau
-    /// cu bara laterală ascunsă.
+    /// Instrumentele, pe un rând, deasupra desenului.
     pub fn toolbar(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
-        ui.spacing_mut().item_spacing = Vec2::new(4.0, 2.0);
-        for pair in Tool::ALL.chunks(2) {
-            ui.horizontal(|ui| {
-                for (tool, key) in pair {
-                    let short = if matches!(tool, Tool::Rezervor | Tool::Sursa) { key.to_string() } else { format!("{key}Short") };
-                    let tool = *tool;
-                    let resp = w::tool_icon(ui, t.t(&format!("canvas.tools.{short}")), self.tool == tool, |p, ctr, col| paint_tool_icon(p, ctr, tool, col));
-                    if tool.droppable() {
-                        if resp.drag_started() {
-                            egui::DragAndDrop::set_payload(ui.ctx(), tool);
-                        }
-                        if resp.dragged() {
-                            // Fantoma componentei urmărește cursorul până e lăsată pe desen.
-                            if let Some(pos) = ui.ctx().pointer_latest_pos() {
-                                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("dnd_ghost")));
-                                painter.circle_filled(pos, 15.0, pal(ui).accent_soft);
-                                paint_tool_icon(&painter, pos, tool, pal(ui).accent);
-                            }
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                        }
+        ui.spacing_mut().item_spacing = Vec2::new(1.0, 1.0);
+        ui.horizontal(|ui| {
+            let divider = |ui: &mut Ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(11.0, 40.0), Sense::hover());
+                ui.painter().vline(r.center().x, r.shrink2(Vec2::new(0.0, 8.0)).y_range(), Stroke::new(1.0, pal(ui).border));
+            };
+            for (i, (tool, key)) in Tool::ALL.into_iter().enumerate() {
+                if matches!(i, 3 | 9) {
+                    divider(ui);
+                }
+                let name = tool_name(t, key);
+                let resp = w::tool_icon(ui, name, self.tool == tool, |p, ctr, col| paint_tool_icon(p, ctr, tool, col));
+                if tool.droppable() {
+                    if resp.drag_started() {
+                        egui::DragAndDrop::set_payload(ui.ctx(), tool);
                     }
-                    let tip = if tool.droppable() {
-                        format!("{} ({}) · {}", t.t(&format!("canvas.tools.{key}")), tool.shortcut_key().name(), t.t("canvas.dragHint"))
-                    } else {
-                        format!("{} ({})", t.t(&format!("canvas.tools.{key}")), tool.shortcut_key().name())
-                    };
-                    if resp.on_hover_text(tip).clicked() {
-                        self.tool = tool;
+                    if resp.dragged() {
+                        // Fantoma componentei urmărește cursorul până e lăsată pe desen.
+                        if let Some(pos) = ui.ctx().pointer_latest_pos() {
+                            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::NULL.with("dnd_ghost")));
+                            painter.circle_filled(pos, 17.0, pal(ui).accent_soft);
+                            paint_tool_icon(&painter, pos, tool, pal(ui).accent);
+                        }
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     }
                 }
-            });
+                let mut tip = format!("{} ({})", t.t(&format!("canvas.tools.{key}")), tool.shortcut_key().name());
+                if tool.droppable() {
+                    tip = format!("{tip} · {}", t.t("canvas.dragHint"));
+                }
+                if resp.on_hover_text(tip).clicked() {
+                    self.tool = tool;
+                }
+            }
+            divider(ui);
+            for (undo, key, available) in [(true, "canvas.undoTitle", !self.undo.is_empty()), (false, "canvas.redoTitle", !self.redo.is_empty())] {
+                let tip = w::keys_text(ui.ctx(), t.t(key));
+                let resp = ui.add_enabled_ui(available, |ui| w::tool_icon(ui, &tip, false, |p, c, col| paint_undo_icon(p, c, col, undo))).inner;
+                if resp.on_hover_text(&tip).clicked() {
+                    if undo {
+                        self.undo_once(p);
+                    } else {
+                        self.redo_once(p);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Butoanele de mărire: −, „Încadrează”, +.
+    pub fn zoom_buttons(&mut self, ui: &mut Ui, t: &I18n) {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let around = self.last_rect.size() / 2.0;
+        let mut scale = |f: f32| {
+            let z = (self.zoom * f).clamp(ZOOM_MIN, ZOOM_MAX);
+            self.pan = around + (self.pan - around) * (z / self.zoom);
+            self.zoom = z;
+        };
+        if w::secondary_button(ui, "−").on_hover_text(t.t("canvas.zoomOut")).clicked() {
+            scale(1.0 / 1.25);
         }
-        ui.add_space(8.0);
-        let small = |ui: &mut Ui, text: &str| ui.add_sized([32.0, 28.0], egui::Button::new(text).fill(pal(ui).panel2).stroke(Stroke::NONE).corner_radius(egui::CornerRadius::same(6)));
-        ui.horizontal(|ui| {
-            let can_undo = !self.undo.is_empty();
-            if ui.add_enabled_ui(can_undo, |ui| small(ui, "↶")).inner.on_hover_text(w::keys_text(ui.ctx(), t.t("canvas.undoTitle"))).clicked() {
-                self.undo_once(p);
-            }
-            let can_redo = !self.redo.is_empty();
-            if ui.add_enabled_ui(can_redo, |ui| small(ui, "↷")).inner.on_hover_text(w::keys_text(ui.ctx(), t.t("canvas.redoTitle"))).clicked() {
-                self.redo_once(p);
-            }
-        });
-        ui.horizontal(|ui| {
-            if small(ui, "−").on_hover_text(t.t("canvas.zoomOut")).clicked() {
-                self.zoom = (self.zoom / 1.25).max(ZOOM_MIN);
-            }
-            if small(ui, "+").on_hover_text(t.t("canvas.zoomIn")).clicked() {
-                self.zoom = (self.zoom * 1.25).min(ZOOM_MAX);
-            }
-        });
-        let fit = ui.add_sized(
-            [68.0, 28.0],
-            egui::Button::new(RichText::new(format!("{:.0}%", self.zoom * 100.0)).size(12.0)).fill(pal(ui).panel2).stroke(Stroke::NONE).corner_radius(egui::CornerRadius::same(6)),
-        );
-        w::describe(&fit, egui::Role::Button, t.t("native.fit"));
-        if fit.on_hover_text(t.t("native.fit")).clicked() {
+        if w::secondary_button(ui, t.t("native.fit")).clicked() {
             self.fitted = false;
         }
+        if w::secondary_button(ui, "+").on_hover_text(t.t("canvas.zoomIn")).clicked() {
+            scale(1.25);
+        }
     }
 
-    /// Paleta de desen din bara laterală (pasul 8, planul 2D).
-    pub fn palette(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
-        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-
-        w::fold(ui, "fold_scale", t.t("native.scaleGrid"), true, |ui| self.scale_section(ui, t, p));
-        ui.add_space(4.0);
-        w::fold(ui, "fold_import", t.t("import.title"), false, |ui| self.import_section(ui, t));
-        ui.add_space(4.0);
-        // Harta: deschisă de la început doar dacă proiectul are deja una.
-        if !self.map.open {
-            self.map.open_for(p);
-        }
-        w::fold(ui, "fold_map", t.t("native.mapButton"), crate::map_ui::anchor(p).is_some(), |ui| self.map.panel(ui, t, p));
-    }
-
-    fn import_section(&mut self, ui: &mut Ui, t: &I18n) {
-        for (key, tip, request) in [("import.pick", "import.pickTip", Request::ImportLines), ("import.reorient", "import.reorientTip", Request::Reorient)] {
-            if w::tool_button_w(ui, t.t(key), false).on_hover_text(t.t(tip)).clicked() {
-                self.request = Some(request);
-            }
-        }
+    /// Alt desen: se păstrează doar harta.
+    pub fn start_over(&mut self) {
+        *self = Self { map: std::mem::take(&mut self.map), tiles: self.tiles.take(), ..Default::default() };
     }
 
     /// Înainte ca altcineva să schimbe desenul (import): starea lui intră în „Anulează”.
@@ -1001,7 +1075,8 @@ impl CanvasUi {
         self.fitted = false;
     }
 
-    fn scale_section(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
+    /// Opțiunile de afișare: colorare, scară, grilă, prindere.
+    pub fn view_section(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
         let options: Vec<(String, String)> = crate::tint::ColorBy::ALL.iter().map(|(_, k)| (k.to_string(), t.t(&format!("tint.{k}")).to_string())).collect();
         let now = crate::tint::ColorBy::of(p);
         let mut key = crate::tint::ColorBy::ALL.iter().find(|x| x.0 == now).map_or("none", |x| x.1).to_string();
@@ -1033,7 +1108,7 @@ impl CanvasUi {
         ui.add_space(4.0);
         for (key, label) in [("gridVisible", "canvas.grid"), ("snapToGrid", "native.snapGrid"), ("snapToEndpoints", "canvas.snap")] {
             let mut v = setting_bool(p, key, key == "snapToEndpoints");
-            if ui.checkbox(&mut v, RichText::new(t.t(label)).size(12.5)).changed() {
+            if ui.checkbox(&mut v, RichText::new(t.t(label)).size(14.5)).changed() {
                 set_setting(p, key, json!(v));
             }
         }
@@ -1050,17 +1125,20 @@ impl CanvasUi {
         }
     }
 
-    fn breadcrumb(&mut self, ui: &mut Ui, t: &I18n, p: &ProjectData) {
-        let cl = Colors::new(ui.visuals().dark_mode);
+    /// Se editează interiorul unui subsistem.
+    pub fn in_subsystem(&self) -> bool {
+        self.active_sub.is_some()
+    }
+
+    /// Unde suntem în desen (doar într-un subsistem) și drumul înapoi.
+    pub fn breadcrumb(&mut self, ui: &mut Ui, t: &I18n, p: &ProjectData) {
         let Some(id) = &self.active_sub else { return };
         let label = p.network_schema.iter().find(|e| &e.id == id).and_then(|e| e.label.clone()).unwrap_or_default();
-        let pl = pal(ui);
         ui.horizontal(|ui| {
-            if ui.link(t.t("step8.mainSchema")).clicked() {
+            if w::link(ui, &format!("← {}", t.t("step8.mainSchema"))).clicked() {
                 self.leave_sub();
             }
-            ui.label(RichText::new(format!("›  {label}")).strong().color(cl.sub_text));
-            ui.label(RichText::new(t.t("canvas.subsistemHint")).size(12.0).color(pl.muted));
+            ui.label(RichText::new(label).font(w::medium(14.5)));
         });
     }
 
@@ -1412,19 +1490,18 @@ impl CanvasUi {
     fn paint(&mut self, ui: &mut Ui, rect: Rect, p: &mut ProjectData, resp: &egui::Response) {
         let painter = ui.painter_at(rect);
         // Captura PNG se face mereu în tema luminoasă.
-        let cl = Colors::new(ui.visuals().dark_mode && !self.capturing);
-        painter.rect_filled(rect, CornerRadius::same(if self.capturing { 0 } else { 10 }), cl.bg);
+        // La fel peste hartă, care e luminoasă.
+        let on_map = self.active_sub.is_none() && crate::map_ui::anchor(p).is_some();
+        let cl = Colors::new(ui.visuals().dark_mode && !self.capturing && !on_map);
+        painter.rect_filled(rect, CornerRadius::ZERO, cl.bg);
         let origin = rect.min;
         let view = crate::map_ui::View { origin, pan: self.pan, zoom: self.zoom };
-        if let (Some(a), Some(tiles)) = (crate::map_ui::anchor(p), self.tiles.as_mut()) {
+        if let (Some(a), Some(tiles)) = (crate::map_ui::anchor(p).filter(|_| on_map), self.tiles.as_mut()) {
             let mv = crate::map_ui::map_view(p, view);
             crate::map_ui::draw_tiles(&painter, rect, mv, &a, crate::map_ui::rotation(p), crate::map_ui::opacity(p), tiles);
             if tiles.failing() && !self.capturing {
-                painter.text(rect.center_top() + Vec2::new(0.0, 12.0), Align2::CENTER_TOP, self.offline_text, FontId::proportional(12.5), cl.red);
+                painter.text(rect.center_bottom() - Vec2::new(0.0, 30.0), Align2::CENTER_BOTTOM, self.offline_text, FontId::proportional(14.0), cl.red);
             }
-        }
-        if !self.capturing {
-            painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, pal(ui).border), egui::StrokeKind::Inside);
         }
         let mpp = meters_per_px(scale_ratio(p));
         let z = self.zoom;
@@ -1451,16 +1528,16 @@ impl CanvasUi {
         for el in &level {
             let sel = self.is_selected(&el.id);
             let section = index.get(el);
-            let q = section.map(|s| s.q_c);
+            let de = section.map(|s| s.d_std_ext);
             // Tronsoanele cu probleme se colorează în roșu.
             let warn = el.kind == SchemaKind::Tronson && section.is_some_and(|s| self.problems.contains(&s.id));
             let tint = section.filter(|_| el.kind == SchemaKind::Tronson).and_then(|s| self.tints.colors.get(&s.id));
             if let Some(c) = tint {
                 let mut el = el.clone();
                 el.color = Some(format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()));
-                draw_element(&painter, cl, &el, sel, q, false, sp, sc, vs, z, mpp);
+                draw_element(&painter, cl, &el, sel, de, false, sp, sc, vs, z, mpp);
             } else {
-                draw_element(&painter, cl, el, sel, q, warn, sp, sc, vs, z, mpp);
+                draw_element(&painter, cl, el, sel, de, warn, sp, sc, vs, z, mpp);
             }
         }
 
@@ -1485,7 +1562,7 @@ impl CanvasUi {
         // Previzualizarea tronsonului în desenare
         if let Drag::Draw { start, end } = &self.drag {
             let preview = SchemaElement { kind: SchemaKind::Tronson, x: start.x as f64, y: start.y as f64, x2: Some(end.x as f64), y2: Some(end.y as f64), ..Default::default() };
-            draw_tronson(&painter, cl, &preview, sp, sc, vs, z, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
+            draw_tronson(&painter, cl, &preview, sp, sc, vs, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
             let len = start.distance(*end) as f64 * mpp;
             painter.text(sp(*end) + Vec2::new(10.0, -10.0), Align2::LEFT_BOTTOM, format_dist(len), FontId::proportional(12.0), cl.snap);
         }
@@ -1498,7 +1575,7 @@ impl CanvasUi {
                 let mut preview = SchemaElement { kind: SchemaKind::Tronson, x: first.x as f64, y: first.y as f64, x2: Some(end.x as f64), y2: Some(end.y as f64), ..Default::default() };
                 let bends: Vec<(f64, f64)> = self.poly_pts[1..].iter().map(|q| (q.x as f64, q.y as f64)).collect();
                 preview.set_bends(&bends);
-                draw_tronson(&painter, cl, &preview, sp, sc, vs, z, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
+                draw_tronson(&painter, cl, &preview, sp, sc, vs, mpp, rgb(0x9CA4AC), false, None, Vec2::ZERO);
                 for q in &self.poly_pts {
                     painter.circle_filled(sp(*q), 4.0, cl.snap);
                 }
@@ -1573,119 +1650,178 @@ impl CanvasUi {
                 }
             }
             let txt = format!("x {}   y {}", format_dist(wp.x as f64 * mpp), format_dist(wp.y as f64 * mpp));
-            painter.text(rect.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, txt, FontId::monospace(11.0), rgb(0x7A8087));
-        }
-        // Pe imaginea exportată raportul n-ar mai fi adevărat; acolo e o scară grafică.
-        if !self.capturing {
-            painter.text(rect.right_bottom() + Vec2::new(-10.0, -8.0), Align2::RIGHT_BOTTOM, format!("1:{}", scale_ratio(p)), FontId::monospace(11.0), rgb(0x7A8087));
+            painter.text(rect.left_bottom() + Vec2::new(16.0, -6.0), Align2::LEFT_BOTTOM, txt, FontId::proportional(12.0), rgb(0x7A8087));
         }
     }
 
+    /// Legenda culorilor, în colțul din stânga jos.
     fn paint_legend(&self, painter: &egui::Painter, rect: Rect, cl: Colors) {
         if self.tints.legend.is_empty() {
             return;
         }
-        let rows: Vec<_> = self.tints.legend.iter().map(|(c, text)| (*c, painter.layout_no_wrap(text.clone(), FontId::proportional(12.0), cl.tronson))).collect();
-        let w = rows.iter().map(|(_, g)| g.size().x).fold(0.0, f32::max) + 48.0;
-        let size = Vec2::new(w, rows.len() as f32 * 18.0 + 12.0);
-        let area = Rect::from_min_size(rect.left_bottom() + Vec2::new(10.0, -size.y - 28.0), size);
-        painter.rect(area, CornerRadius::same(6), cl.bg, Stroke::new(1.0, cl.grid), egui::StrokeKind::Inside);
+        const ROW: f32 = 24.0;
+        let title = painter.layout_no_wrap(self.tints.title.clone(), w::medium(14.0), cl.ink);
+        let rows: Vec<_> = self.tints.legend.iter().map(|(c, text)| (*c, painter.layout_no_wrap(text.clone(), FontId::proportional(14.0), cl.ink))).collect();
+        let w = rows.iter().map(|(_, g)| g.size().x + 38.0).fold(title.size().x, f32::max) + 32.0;
+        let size = Vec2::new(w, (rows.len() + 1) as f32 * ROW + 18.0);
+        let area = Rect::from_min_size(rect.left_bottom() + Vec2::new(16.0, -size.y - 26.0), size);
+        painter.rect(area, CornerRadius::same(12), cl.bg, Stroke::new(1.0, cl.grid), egui::StrokeKind::Inside);
+        painter.galley(area.min + Vec2::new(16.0, 11.0), title, cl.ink);
         for (i, (c, text)) in rows.into_iter().enumerate() {
-            let y = area.top() + 15.0 + i as f32 * 18.0;
-            painter.line_segment([Pos2::new(area.left() + 10.0, y), Pos2::new(area.left() + 32.0, y)], Stroke::new(4.0, c));
-            painter.galley(Pos2::new(area.left() + 40.0, y - text.size().y / 2.0), text, cl.tronson);
+            let y = area.top() + 22.0 + (i + 1) as f32 * ROW;
+            painter.rect_filled(Rect::from_center_size(Pos2::new(area.left() + 29.0, y), Vec2::new(26.0, 6.0)), 3.0, c);
+            painter.galley(Pos2::new(area.left() + 52.0, y - text.size().y / 2.0), text, cl.ink);
         }
     }
 
-    fn properties(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) {
-        let cl = Colors::new(ui.visuals().dark_mode);
-        let Some(id) = self.selected.clone() else { return };
+    /// Panoul elementului ales: rezultatele tronsonului și ce se poate schimba la el. Întoarce
+    /// tronsonul de calcul pentru care s-a cerut dimensionarea.
+    pub fn properties(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData) -> Option<String> {
+        let id = self.selected.clone()?;
         let mpp = meters_per_px(scale_ratio(p));
         // Porturile implicite ale unui subsistem se completează fără intrare în istoric.
         if let Some(el) = self.level(p).iter_mut().find(|e| e.id == id && e.kind == SchemaKind::Subsistem && e.ports.is_none()) {
             el.ports = Some(vec![serde_json::json!({"id": format!("{}-L", el.id), "side": "L"}), serde_json::json!({"id": format!("{}-R", el.id), "side": "R"})]);
         }
+        let section = {
+            let el = self.level(p).iter().find(|e| e.id == id).cloned();
+            el.and_then(|e| schema::section_for(&e, &p.network_sections).cloned())
+        };
         let before = p.network_schema.clone();
         let mut delete = false;
+        let mut resize = None;
         let pl = pal(ui);
+        ui.spacing_mut().item_spacing.y = 8.0;
         {
             let level = self.level(p);
             let Some(el) = level.iter_mut().find(|e| e.id == id) else {
                 self.selected = None;
-                return;
+                return None;
             };
-            ui.add_space(6.0);
-            w::soft_box(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(t.t("step8.selected")).size(12.0).strong().color(pl.muted));
-                    if el.kind == SchemaKind::Text {
-                        let lbl = ui.label(RichText::new("Text").size(12.0).color(pl.muted)).id;
-                        let txt = el.text.get_or_insert_with(String::new);
-                        ui.add(egui::TextEdit::singleline(txt).desired_width(220.0)).labelled_by(lbl);
-                        let mut fs = el.font_size.unwrap_or(12.0);
-                        let lbl = ui.label(RichText::new(t.t("canvas.fontSize")).size(12.0).color(pl.muted)).id;
-                        if ui.add(egui::DragValue::new(&mut fs).range(6.0..=96.0).custom_parser(w::parse_decimal)).labelled_by(lbl).changed() {
-                            el.font_size = Some(fs);
+            let kind = Tool::ALL.into_iter().find(|(x, _)| {
+                x.kind() == Some(el.kind)
+                    || (el.kind == SchemaKind::Tronson && *x == Tool::Tronson)
+                    || (el.kind == SchemaKind::Text && *x == Tool::Text)
+                    || (el.kind == SchemaKind::Subsistem && *x == Tool::Subsistem)
+            });
+            let title = kind.map_or("", |(_, key)| tool_name(t, key));
+            ui.label(RichText::new(format!("{title} {}", el.label.as_deref().unwrap_or_default())).font(w::medium(19.0)).color(pl.ink));
+            if el.kind == SchemaKind::Tronson {
+                let drawn = el.path_length() * mpp;
+                w::kv(ui, t.t("sizing.length"), &format_dist(el.override_length.unwrap_or(drawn)), false);
+                if let Some(s) = section.as_ref().filter(|s| s.d_std_ext > 0.0) {
+                    w::kv(ui, t.t("sizing.diameter"), &format!("{} mm", w::fmt(s.d_std_ext, 0)), false);
+                    w::kv(ui, t.t("sizing.flow"), &format!("{} l/s", w::fmt(s.q_c, 2)), false);
+                    w::kv(ui, t.t("sizing.velocity"), &format!("{} m/s", w::fmt(s.v_real, 2)), s.needs_attention());
+                }
+                if let Some(s) = &section {
+                    if w::secondary_button(ui, t.t("sizing.change")).clicked() {
+                        resize = Some(s.id.clone());
+                    }
+                }
+            }
+            if el.kind == SchemaKind::Text {
+                w::text_field(ui, "Text", el.text.get_or_insert_with(String::new), "");
+                let mut fs = el.font_size.unwrap_or(12.0);
+                if w::num_field(ui, t.t("canvas.fontSize"), &mut fs, None, None) {
+                    el.font_size = Some(fs.clamp(6.0, 96.0));
+                }
+            } else {
+                let mut label = el.label.clone().unwrap_or_default();
+                if w::text_field(ui, t.t("native.labelField"), &mut label, "") {
+                    el.label = Some(label);
+                }
+            }
+            if el.kind == SchemaKind::Tronson {
+                let mut ov = el.override_length.unwrap_or(0.0);
+                if w::num_field_optional(ui, t.t("native.overrideLength"), &mut ov, Some("m")) {
+                    el.override_length = (ov > 0.0).then_some(ov);
+                }
+            }
+            if matches!(el.kind, SchemaKind::Tronson | SchemaKind::Text) {
+                let cl = Colors::new(ui.visuals().dark_mode);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (hex, key) in COLOR_PRESETS {
+                        let c = parse_color(Some(hex), cl).unwrap_or(cl.tronson);
+                        let cur = el.color.as_deref().unwrap_or("#1a1a1a") == *hex;
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                        ui.painter().circle(r.center(), 8.0, c, Stroke::NONE);
+                        if cur {
+                            ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(2.0, pl.accent));
                         }
-                    } else {
-                        let lbl = ui.label(RichText::new(t.t("native.labelField")).size(12.0).color(pl.muted)).id;
-                        let mut label = el.label.clone().unwrap_or_default();
-                        if ui.add(egui::TextEdit::singleline(&mut label).desired_width(110.0)).labelled_by(lbl).changed() {
-                            el.label = Some(label);
+                        let name = t.t(&format!("step8.{key}"));
+                        w::describe(&resp, egui::Role::Button, name);
+                        if resp.on_hover_text(name).clicked() {
+                            el.color = (*hex != "#1a1a1a").then(|| hex.to_string());
                         }
-                    }
-                    if el.kind == SchemaKind::Tronson {
-                        let drawn = el.path_length() * mpp;
-                        ui.label(RichText::new(format!("{} {}", t.t("native.drawnLength"), format_dist(drawn))).size(12.0).color(pl.muted));
-                        let lbl = ui.label(RichText::new(t.t("native.overrideLength")).size(12.0).color(pl.muted)).id;
-                        let mut ov = el.override_length.unwrap_or(0.0);
-                        if ui.add(egui::DragValue::new(&mut ov).range(0.0..=1.0e6).custom_parser(w::parse_decimal).speed(0.5).suffix(" m")).labelled_by(lbl).changed() {
-                            el.override_length = (ov > 0.0).then_some(ov);
-                        }
-                    }
-                    if matches!(el.kind, SchemaKind::Tronson | SchemaKind::Text) {
-                        for (hex, key) in COLOR_PRESETS {
-                            let c = parse_color(Some(hex), cl).unwrap_or(cl.tronson);
-                            let cur = el.color.as_deref().unwrap_or("#1a1a1a") == *hex;
-                            let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
-                            ui.painter().circle(r.center(), 7.0, c, Stroke::new(if cur { 2.5 } else { 1.0 }, if cur { cl.selected } else { Color32::WHITE }));
-                            if resp.on_hover_text(t.t(&format!("step8.{key}"))).clicked() {
-                                el.color = (*hex != "#1a1a1a").then(|| hex.to_string());
-                            }
-                        }
-                    }
-                    if el.kind == SchemaKind::Subsistem {
-                        ports_editor(ui, t, el);
-                    }
-                    if el.label_offset_x.is_some() && ui.small_button(t.t("native.resetLabel")).clicked() {
-                        el.label_offset_x = None;
-                        el.label_offset_y = None;
-                    }
-                    if w::danger_button(ui, t.t("common.delete"), false).clicked() {
-                        delete = true;
                     }
                 });
+            }
+            if el.kind == SchemaKind::Subsistem {
+                ports_editor(ui, t, el);
+            }
+            ui.horizontal(|ui| {
+                if w::danger_button(ui, t.t("common.delete"), false).clicked() {
+                    delete = true;
+                }
+                if el.label_offset_x.is_some() && w::link(ui, t.t("native.resetLabel")).clicked() {
+                    el.label_offset_x = None;
+                    el.label_offset_y = None;
+                }
             });
         }
         if delete {
             self.delete_selected(p);
         } else if before != p.network_schema && !ui.ctx().egui_is_using_pointer() {
-            // Modificările din panoul de proprietăți intră în istoric (o intrare pe modificare).
+            // Modificările din panou intră în istoric (o intrare pe modificare).
             self.redo.clear();
             self.undo.push(before);
             if self.undo.len() > UNDO_MAX {
                 self.undo.remove(0);
             }
         }
+        resize
     }
+}
+
+/// Rețeaua simplificată, încadrată în `rect`, pentru lista de proiecte.
+pub fn sketch(painter: &egui::Painter, rect: Rect, schema: &[SchemaElement], dark: bool) {
+    let pl = crate::theme::palette(painter.ctx());
+    painter.rect_filled(rect, 0.0, pl.panel2);
+    let cl = Colors { casing: pl.panel2, ..Colors::new(dark) };
+    let k = (rect.width() / 420.0).clamp(0.8, 1.4);
+    match bounds(schema) {
+        Some(bb) => {
+            let (zoom, pan) = fit_view(bb.expand(bb.size().max_elem() * 0.04 + 10.0), rect.shrink(18.0 * k));
+            let min = rect.min + Vec2::splat(18.0 * k) + pan;
+            sketch_elements(painter, cl, schema, |q| min + q.to_vec2() * zoom, k, |_| None, |_| false);
+        }
+        None => {
+            // Fără desen: doar locul lui, abia vizibil.
+            let c = rect.center();
+            let s = Stroke::new(4.0 * k, pl.border);
+            painter.add(Shape::line(vec![c + Vec2::new(-60.0, -18.0) * k, c + Vec2::new(0.0, -18.0) * k, c + Vec2::new(0.0, 24.0) * k, c + Vec2::new(60.0, 24.0) * k], s));
+        }
+    }
+}
+
+/// Acul de hartă, cu vârful în `at`.
+fn pin(painter: &egui::Painter, at: Pos2) {
+    let (r, c) = (26.0, at - Vec2::new(0.0, 48.0));
+    let blue = rgb(0x1F5F99);
+    for (grow, color) in [(4.0, Color32::WHITE), (0.0, blue)] {
+        painter.circle_filled(c, r + grow, color);
+        painter.add(Shape::convex_polygon(vec![c + Vec2::new(-r * 0.86 - grow, r * 0.5), c + Vec2::new(r * 0.86 + grow, r * 0.5), at + Vec2::new(0.0, grow)], color, Stroke::NONE));
+    }
+    painter.circle_filled(c, 9.0, Color32::WHITE);
 }
 
 /// Porturile unui subsistem: intrări (stânga) și ieșiri (dreapta), cu etichete.
 fn ports_editor(ui: &mut Ui, t: &I18n, el: &mut SchemaElement) {
     let ports = el.ports.get_or_insert_with(|| vec![serde_json::json!({"id": format!("{}-L", el.id), "side": "L"}), serde_json::json!({"id": format!("{}-R", el.id), "side": "R"})]);
-    ui.end_row();
     ui.vertical(|ui| {
-        ui.label(RichText::new(t.t("canvas.ports")).strong().size(12.0));
+        w::heading(ui, t.t("canvas.ports"));
         let mut remove = None;
         for (side, title, empty) in [("L", "canvas.portsLeft", "canvas.noInputs"), ("R", "canvas.portsRight", "canvas.noOutputs")] {
             let title_id = ui

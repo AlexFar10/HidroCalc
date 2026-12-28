@@ -20,7 +20,12 @@ fn harness() -> Harness<'static, St> {
                 crate::theme::install(ui.ctx());
                 s.themed = true;
             }
-            s.c.ui(ui, &s.t, &mut s.p, 520.0)
+            {
+                let rect = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 520.0));
+                s.c.ui(ui, &s.t, &mut s.p, rect);
+                // Panoul elementului ales, sub desen.
+                ui.scope_builder(egui::UiBuilder::new().max_rect(Rect::from_min_size(rect.left_bottom(), Vec2::new(320.0, 400.0))), |ui| s.c.properties(ui, &s.t, &mut s.p));
+            }
         },
         St { c, p: ProjectData::default(), t: I18n::new(Lang::Ro), themed: false },
     )

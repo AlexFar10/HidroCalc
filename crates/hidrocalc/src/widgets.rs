@@ -121,7 +121,7 @@ pub fn sym_job(text: &str, font: egui::FontId, color: Color32) -> egui::text::La
 /// Rând dintr-o formulă: monospațiat, cu indici.
 fn formula_line(ui: &mut Ui, line: &str) {
     let text = local_decimals(&unit_text(ui.ctx(), line));
-    let job = sym_job(&text, egui::FontId::monospace(12.0), pal(ui).ink2);
+    let job = sym_job(&text, egui::FontId::monospace(12.5), pal(ui).ink2);
     ui.add(egui::Label::new(job).wrap());
 }
 
@@ -131,13 +131,18 @@ pub fn describe(resp: &egui::Response, kind: egui::Role, label: &str) {
     resp.widget_info(|| egui::WidgetInfo::labeled(kind, enabled, label));
 }
 
+/// Fontul mediu, pentru titluri și cifre importante.
+pub fn medium(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("Medium".into()))
+}
+
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let p = pal(ui);
     egui::Frame::new()
         .fill(p.panel)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(18))
+        .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -150,7 +155,7 @@ pub fn soft_box<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
         .fill(p.panel2)
         .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(12, 8))
+        .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -158,31 +163,176 @@ pub fn soft_box<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// Id stabil pentru starea „deschis/închis” a formulelor: ordinea în cadru + pasul curent,
-/// deci nu se schimbă când se deschide un conținut (spre deosebire de `next_auto_id`).
-fn formula_id(ui: &Ui) -> egui::Id {
-    let base = egui::Id::NULL.with("formula_seq");
-    let n = ui.ctx().data_mut(|d| {
-        let n = d.get_temp::<u32>(base).unwrap_or(0);
-        d.insert_temp(base, n + 1);
-        n
-    });
-    let step = ui.ctx().data(|d| d.get_temp::<u32>(egui::Id::NULL.with("formula_step"))).unwrap_or(0);
-    egui::Id::NULL.with(("formula", step, n))
+/// Înălțimea zonei de pagină (fereastra fără bara de sus), stabilită de aplicație în fiecare cadru.
+pub fn set_page_height(ctx: &egui::Context, h: f32) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL.with("page_height"), h));
 }
 
-/// Formulele, ascunse implicit sub o săgeată de expandare.
-pub fn formula(ui: &mut Ui, lines: &[String]) {
+/// Cât loc mai e pe verticală, de la poziția curentă până jos, dar cel puțin `min`: desenele
+/// umplu pagina, iar în ferestre mici pagina se derulează.
+pub fn rest_height(ui: &Ui, min: f32) -> f32 {
+    let bottom = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::NULL.with("page_height"))).unwrap_or(600.0);
+    let used = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::NULL.with("page_top"))).map_or(0.0, |top| ui.cursor().top() - top);
+    (bottom - used).max(min)
+}
+
+/// Începutul paginii, reperul pentru [`rest_height`].
+pub fn mark_page_top(ui: &Ui) {
+    let y = ui.cursor().top();
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL.with("page_top"), y));
+}
+
+/// Două zone alăturate, prima cu lățimea `left_w`; în ferestre înguste, una sub alta. `state` e
+/// editat în prima și citit în a doua.
+pub fn panes<S>(ui: &mut Ui, left_w: f32, state: &mut S, left: impl FnOnce(&mut Ui, &mut S), right: impl FnOnce(&mut Ui, &mut S)) {
+    const GAP: f32 = 24.0;
+    let avail = ui.available_width();
+    if avail < left_w + GAP + 340.0 {
+        left(ui, state);
+        ui.add_space(16.0);
+        right(ui, state);
+        return;
+    }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.vertical(|ui| {
+            ui.set_width(left_w);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            left(ui, state);
+        });
+        ui.add_space(GAP);
+        ui.vertical(|ui| {
+            ui.set_width(avail - left_w - GAP);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            right(ui, state);
+        });
+    });
+}
+
+/// Un desen într-un card cu colțuri rotunjite, pe toată lățimea.
+pub fn picture(ui: &mut Ui, height: f32, label: &str, paint: impl FnOnce(&egui::Painter, egui::Rect)) -> egui::Response {
     let p = pal(ui);
-    let label = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("formulas_label"))).unwrap_or("Formule");
-    let id = formula_id(ui);
-    egui::CollapsingHeader::new(RichText::new(label).size(12.5).color(p.muted)).id_salt(id).default_open(false).show(ui, |ui| {
-        soft_box(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            for l in lines {
-                formula_line(ui, l);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    paint(&ui.painter_at(rect), rect);
+    round_corners(ui.painter(), rect, 12.0, p.bg);
+    ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    describe(&resp, egui::Role::Image, label);
+    resp
+}
+
+/// Acoperă colțurile unui dreptunghi desenat, ca să pară rotunjite pe fundalul `bg`.
+pub fn round_corners(painter: &egui::Painter, rect: egui::Rect, r: f32, bg: Color32) {
+    for (corner, sx, sy) in [(rect.left_top(), 1.0, 1.0), (rect.right_top(), -1.0, 1.0), (rect.right_bottom(), -1.0, -1.0), (rect.left_bottom(), 1.0, -1.0)] {
+        let c = corner + egui::vec2(sx * r, sy * r);
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(corner, bg);
+        for k in 0..=8 {
+            let (s, co) = (k as f32 / 8.0 * std::f32::consts::FRAC_PI_2).sin_cos();
+            mesh.colored_vertex(c - egui::vec2(sx * r * co, sy * r * s), bg);
+        }
+        for k in 1..=8 {
+            mesh.add_triangle(0, k, k + 1);
+        }
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
+
+/// Titlul paginii; `right` = ce stă în dreapta lui.
+pub fn page_title(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
+    let p = pal(ui);
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 34.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(34.0);
+        ui.label(RichText::new(title).font(medium(23.0)).color(p.ink));
+        ui.with_layout(Layout::right_to_left(Align::Center), right);
+    });
+    ui.add_space(8.0);
+}
+
+/// Titlul unui card.
+pub fn heading(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).font(medium(15.0)).color(pal(ui).ink));
+}
+
+/// O cifră importantă: (denumire, valoare, unitate, de verificat).
+pub type Metric<'a> = (&'a str, String, &'a str, bool);
+
+/// Rând de carduri cu cifre mari.
+pub fn metrics(ui: &mut Ui, items: &[Metric]) {
+    let p = pal(ui);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        cols(ui, items.len(), 202.0, |c| {
+            for (ui, (label, value, unit, warn)) in c.iter_mut().zip(items) {
+                egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(egui::Label::new(RichText::new(*label).size(14.0).color(p.muted)).truncate());
+                    ui.label(value_job(ui, value, unit, 29.0, if *warn { p.warning } else { p.ink }));
+                });
             }
         });
+    });
+}
+
+/// „12,84 l/s”, cu cifra mare și unitatea mică.
+pub fn value_job(ui: &Ui, value: &str, unit: &str, size: f32, color: Color32) -> egui::text::LayoutJob {
+    use egui::text::{LayoutJob, TextFormat};
+    let mut job = LayoutJob::default();
+    job.append(value, 0.0, TextFormat::simple(medium(size), color));
+    if !unit.is_empty() && value != "-" {
+        let format = TextFormat { valign: Align::BOTTOM, ..TextFormat::simple(egui::FontId::proportional((size * 0.52).max(13.0)), pal(ui).muted) };
+        job.append(&unit_text(ui.ctx(), unit), 5.0, format);
+    }
+    job
+}
+
+/// Rând „denumire … valoare” cu linie dedesubt.
+pub fn kv(ui: &mut Ui, label: &str, value: &str, warn: bool) {
+    let p = pal(ui);
+    let w = ui.available_width();
+    let r = ui.allocate_ui_with_layout(egui::vec2(w, 34.0), Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_height(34.0);
+        ui.label(RichText::new(value).font(medium(14.5)).color(if warn { p.warning } else { p.ink }));
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(label).size(14.0).color(p.muted)).truncate()));
+    });
+    let r = r.response.rect;
+    ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0, p.border));
+}
+
+/// Legătură discretă, doar text.
+pub fn link(ui: &mut Ui, text: &str) -> egui::Response {
+    ui.add(egui::Button::new(RichText::new(text).font(medium(14.0)).color(pal(ui).accent)).frame(false)).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// „Arată / Ascunde calculul”: starea se ține pe pas.
+pub fn formula_toggle(ui: &mut Ui) {
+    let id = formulas_open_id(ui);
+    let open = formulas_open(ui);
+    let (show, hide) = ui.ctx().data(|d| d.get_temp::<(&'static str, &'static str)>(egui::Id::NULL.with("formulas_label"))).unwrap_or(("Arată calculul", "Ascunde calculul"));
+    if link(ui, if open { hide } else { show }).clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !open));
+    }
+}
+
+fn formulas_open_id(ui: &Ui) -> egui::Id {
+    let step = ui.ctx().data(|d| d.get_temp::<u32>(egui::Id::NULL.with("formula_step"))).unwrap_or(0);
+    egui::Id::NULL.with(("formulas_open", step))
+}
+
+pub fn formulas_open(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp(formulas_open_id(ui))).unwrap_or(false)
+}
+
+/// Formulele cu valorile din proiect, dacă utilizatorul a cerut calculul.
+pub fn formula(ui: &mut Ui, lines: &[String]) {
+    if !formulas_open(ui) {
+        return;
+    }
+    soft_box(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for l in lines {
+            formula_line(ui, l);
+        }
     });
 }
 
@@ -191,10 +341,36 @@ pub fn alert(ui: &mut Ui, text: &str, danger: bool) {
     let (bar, bg) = if danger { (p.danger, p.danger_soft) } else { (p.warning, p.warning_soft) };
     let resp = egui::Frame::new().fill(bg).corner_radius(CornerRadius::same(8)).inner_margin(Margin { left: 16, right: 14, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(sym_job(&format!("⚠  {text}"), egui::FontId::proportional(13.0), p.ink)).wrap());
+        ui.add(egui::Label::new(sym_job(&format!("⚠  {text}"), egui::FontId::proportional(14.0), p.ink)).wrap());
     });
     let r = resp.response.rect;
     ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(3.0, r.height())), CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 }, bar);
+}
+
+/// Avertisment cu un buton care îl rezolvă; `true` la click.
+pub fn alert_action(ui: &mut Ui, text: &str, button: &str) -> bool {
+    let p = pal(ui);
+    egui::Frame::new()
+        .fill(p.warning_soft)
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::symmetric(16, 8))
+        .show(ui, |ui| {
+            let width = ui.available_width();
+            // Textul se măsoară întâi: rândul are înălțimea lui, iar butonul stă la mijloc.
+            let button_w = ui.painter().layout_no_wrap(button.into(), medium(14.5), p.ink).size().x + 2.0 * ui.spacing().button_padding.x;
+            let mut job = sym_job(&format!("⚠  {text}"), egui::FontId::proportional(14.5), p.ink);
+            job.wrap.max_width = (width - button_w - 16.0).max(120.0);
+            let galley = ui.painter().layout_job(job);
+            let size = egui::vec2(width, galley.size().y.max(36.0));
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                ui.set_min_size(size);
+                let clicked = secondary_button(ui, button).clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.label(galley));
+                clicked
+            })
+            .inner
+        })
+        .inner
 }
 
 /// Titlul „HidroCalc” în două tonuri (Hidro: text, Calc: accent), font Medium.
@@ -213,12 +389,12 @@ pub fn segmented(ui: &mut Ui, items: &[&str], sel: usize) -> Option<usize> {
     let mut out = None;
     egui::Frame::new().fill(p.panel2).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(2)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        ui.spacing_mut().button_padding = egui::vec2(10.0, 3.0);
-        ui.spacing_mut().interact_size.y = 24.0;
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 6.0);
+        ui.spacing_mut().interact_size.y = 32.0;
         ui.horizontal(|ui| {
             for (i, it) in items.iter().enumerate() {
                 let on = i == sel;
-                let txt = RichText::new(*it).size(12.5).color(if on { p.ink } else { p.muted });
+                let txt = RichText::new(*it).font(medium(14.0)).color(if on { p.ink } else { p.muted });
                 let b = egui::Button::new(txt).fill(if on { p.panel } else { Color32::TRANSPARENT }).stroke(Stroke::NONE).corner_radius(CornerRadius::same(6));
                 if ui.add(b).clicked() && !on {
                     out = Some(i);
@@ -229,33 +405,25 @@ pub fn segmented(ui: &mut Ui, items: &[&str], sel: usize) -> Option<usize> {
     out
 }
 
-pub fn step_header(ui: &mut Ui, title: &str, subtitle: &str) {
-    let p = pal(ui);
-    ui.label(RichText::new(title).size(21.0).strong().color(p.ink));
-    ui.label(RichText::new(subtitle).size(13.0).color(p.muted));
-    ui.add_space(10.0);
-}
-
 pub fn section_title(ui: &mut Ui, text: &str) {
-    let p = pal(ui);
-    ui.label(RichText::new(text.to_uppercase()).size(12.0).strong().color(p.muted));
+    heading(ui, text);
     ui.add_space(4.0);
 }
 
 /// Fereastră peste aplicație, cu aspectul paginilor: titlu la stânga, conținut pe carduri, restul
 /// estompat. Se închide din ✕, cu Esc sau cu un click în afara ei. Întoarce `false` la închidere.
 pub fn dialog(ctx: &egui::Context, title: &str, close_tip: &str, size: egui::Vec2, add: impl FnOnce(&mut Ui)) -> bool {
-    const MARGIN: i8 = 20;
+    const MARGIN: i8 = 26;
     let p = crate::theme::palette(ctx);
     let room = ctx.content_rect().size() - egui::Vec2::splat(2.0 * MARGIN as f32 + 32.0);
     let size = size.min(room);
-    let frame = egui::Frame::new().fill(p.bg).stroke(Stroke::new(1.0, p.border_strong)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(MARGIN));
+    let frame = egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(MARGIN));
     let modal = egui::Modal::new(egui::Id::unique(title)).frame(frame).show(ctx, |ui| {
         ui.set_width(size.x);
         ui.set_max_height(size.y);
         let closed = ui
             .horizontal(|ui| {
-                ui.label(RichText::new(title).size(21.0).strong().color(p.ink));
+                ui.label(RichText::new(title).font(medium(23.0)).color(p.ink));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     icon_button(ui, close_tip, |pt, r, col, _bg| {
                         let r = egui::Rect::from_center_size(r.center(), egui::Vec2::splat(10.0));
@@ -274,20 +442,21 @@ pub fn dialog(ctx: &egui::Context, title: &str, close_tip: &str, size: egui::Vec
     !(modal.inner || modal.should_close())
 }
 
-/// Eticheta unui câmp; întoarce id-ul ei, pentru a lega câmpul de etichetă (accesibilitate).
-fn field_label(ui: &mut Ui, label: &str, tooltip: Option<&str>, computed: bool) -> egui::Id {
+/// Înălțimea câmpurilor.
+pub const FIELD_H: f32 = 40.0;
+
+/// Eticheta unui câmp, cu ajutorul („?”) mereu în dreapta, ca toate câmpurile dintr-un rând să
+/// înceapă la aceeași înălțime. Întoarce id-ul ei, pentru a lega câmpul de etichetă.
+fn field_label(ui: &mut Ui, label: &str, tooltip: Option<&str>) -> egui::Id {
     let p = pal(ui);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let id = ui.label(sym_job(label, egui::FontId::proportional(13.0), p.ink2)).id;
-        if computed {
-            let text = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("computed_label"))).unwrap_or("calculat");
-            ui.label(RichText::new(text).size(12.0).color(p.muted).italics());
-        }
+    let size = egui::vec2(ui.available_width(), 22.0);
+    let label = |ui: &mut Ui| ui.add(egui::Label::new(sym_job(label, egui::FontId::proportional(14.0), p.ink2)).truncate()).id;
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_size(size);
         if let Some(tip) = tooltip {
             help_icon(ui, tip);
         }
-        id
+        ui.with_layout(Layout::left_to_right(Align::Center), label).inner
     })
     .inner
 }
@@ -315,12 +484,6 @@ fn help_icon(ui: &mut Ui, tip: &str) {
     }
 }
 
-fn unit_suffix(ui: &mut Ui, unit: Option<&str>) {
-    if let Some(u) = unit {
-        ui.label(RichText::new(unit_text(ui.ctx(), u)).monospace().size(12.0).color(pal(ui).muted));
-    }
-}
-
 /// Câmp numeric etichetat, pentru valori pozitive sau zero. Textul tastat e păstrat cât timp câmpul are focus,
 /// deci se pot introduce valori intermediare ca „0,” sau „-”. Întoarce `true`
 /// când valoarea s-a schimbat.
@@ -332,7 +495,7 @@ pub fn num_field(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, 
 pub fn num_field_optional(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
-        let label_id = field_label(ui, label, None, false);
+        let label_id = field_label(ui, label, None);
         changed = num_input_labelled(ui, egui::Id::unique(("num", label)).with(ui.scope_id()), value, unit, Some(label_id), false, true);
     });
     changed
@@ -346,7 +509,7 @@ pub fn num_field_signed(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<
 fn labelled_number(ui: &mut Ui, label: &str, value: &mut f64, unit: Option<&str>, tooltip: Option<&str>, signed: bool) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
-        let label_id = field_label(ui, label, tooltip, false);
+        let label_id = field_label(ui, label, tooltip);
         changed = num_input_labelled(ui, egui::Id::unique(("num", label)).with(ui.scope_id()), value, unit, Some(label_id), signed, false);
     });
     changed
@@ -367,18 +530,20 @@ fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&
     let shown = || if blank_zero && *value == 0.0 { String::new() } else { display_num(*value) };
     let mut buf = if focused { ui.data(|d| d.get_temp::<String>(buf_id)).unwrap_or_else(shown) } else { shown() };
     let width = ui.available_width().max(50.0);
-    let right = unit.map_or(8, |u| (u.chars().count() as f32 * 7.5 + 18.0) as i8);
+    // În tabele câmpurile sunt mai scunde decât în formulare.
+    let (pad, size, y) = if label.is_some() { (12, 16.0, 10) } else { (9, 15.0, 7) };
+    let right = unit.map_or(pad, |u| (u.chars().count() as f32 * 7.0 + 20.0) as i8);
     let mut resp = ui.add(
         TextEdit::singleline(&mut buf)
             .hint_text(if blank_zero { "—" } else { "" })
             .id(edit_id)
             .align(egui::Align2::LEFT_CENTER)
             .desired_width(width)
-            .margin(Margin { left: 8, right, top: 4, bottom: 4 })
-            .font(egui::TextStyle::Monospace),
+            .margin(Margin { left: pad, right, top: y, bottom: y })
+            .font(egui::FontId::proportional(size)),
     );
     if let Some(u) = unit {
-        ui.painter().text(resp.rect.right_center() - egui::vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, u, egui::FontId::monospace(12.0), pal(ui).muted);
+        ui.painter().text(resp.rect.right_center() - egui::vec2(12.0, 0.0), egui::Align2::RIGHT_CENTER, u, egui::FontId::proportional(13.0), pal(ui).muted);
     }
     if let Some(l) = label {
         resp = resp.labelled_by(l);
@@ -391,7 +556,7 @@ fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&
     let (msg_key, fallback) = if parse_decimal(&buf).is_some() { ("negative_number_msg", "Valoarea nu poate fi negativă") } else { ("invalid_number_msg", "Introduceți un număr") };
     if invalid {
         let p = pal(ui);
-        ui.painter().rect_stroke(resp.rect, CornerRadius::same(7), Stroke::new(1.5, p.danger), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(resp.rect, CornerRadius::same(8), Stroke::new(1.5, p.danger), egui::StrokeKind::Inside);
         if label.is_some() {
             let msg = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with(msg_key))).unwrap_or(fallback);
             ui.label(RichText::new(format!("⚠ {msg}")).size(12.0).color(p.danger));
@@ -418,11 +583,16 @@ fn num_input_labelled(ui: &mut Ui, id: egui::Id, value: &mut f64, unit: Option<&
     changed
 }
 
+/// Câmp de text cu aspectul celor numerice.
+pub fn text_edit<'a>(value: &'a mut String, hint: &'a str) -> TextEdit<'a> {
+    TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER).hint_text(hint).margin(Margin::symmetric(12, 10)).font(egui::FontId::proportional(16.0))
+}
+
 pub fn text_field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
-        let label_id = field_label(ui, label, None, false);
-        changed = ui.add(TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER).hint_text(hint).desired_width(ui.available_width())).labelled_by(label_id).changed();
+        let label_id = field_label(ui, label, None);
+        changed = ui.add(text_edit(value, hint).desired_width(ui.available_width())).labelled_by(label_id).changed();
     });
     changed
 }
@@ -431,18 +601,31 @@ pub fn text_field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> b
 pub fn combo(ui: &mut Ui, label: &str, value: &mut String, options: &[(String, String)]) -> bool {
     let mut changed = false;
     ui.vertical(|ui| {
-        let label_id = field_label(ui, label, None, false);
+        let label_id = field_label(ui, label, None);
+        ui.spacing_mut().interact_size.y = FIELD_H;
+        ui.style_mut().override_font_id = Some(egui::FontId::proportional(16.0));
         changed = combo_labelled(ui, egui::Id::unique(("combo", label)).with(ui.scope_id()), value, options, ui.available_width(), Some(label_id));
     });
     changed
 }
 
-pub fn combo_input(ui: &mut Ui, id: egui::Id, value: &mut String, options: &[(String, String)], width: f32) -> bool {
-    combo_labelled(ui, id, value, options, width, None)
+/// Listă fără etichetă vizibilă; `name` e pentru cititoarele de ecran.
+pub fn combo_named(ui: &mut Ui, id: egui::Id, value: &mut String, options: &[(String, String)], width: f32, name: &str) -> bool {
+    let (changed, resp) = combo_response(ui, id, value, options, width);
+    describe(&resp, egui::Role::ComboBox, name);
+    changed
 }
 
 /// Listă derulantă legată de eticheta ei (`label`), pentru cititoarele de ecran.
 pub fn combo_labelled(ui: &mut Ui, id: egui::Id, value: &mut String, options: &[(String, String)], width: f32, label: Option<egui::Id>) -> bool {
+    let (changed, resp) = combo_response(ui, id, value, options, width);
+    if let Some(l) = label {
+        let _ = resp.labelled_by(l);
+    }
+    changed
+}
+
+fn combo_response(ui: &mut Ui, id: egui::Id, value: &mut String, options: &[(String, String)], width: f32) -> (bool, egui::Response) {
     let shown = options.iter().find(|(v, _)| v == value).map(|(_, d)| d.clone()).unwrap_or_else(|| value.clone());
     let mut changed = false;
     let resp = egui::ComboBox::from_id_salt(id).selected_text(shown).width(width).wrap_mode(egui::TextWrapMode::Truncate).show_ui(ui, |ui| {
@@ -453,52 +636,22 @@ pub fn combo_labelled(ui: &mut Ui, id: egui::Id, value: &mut String, options: &[
             }
         }
     });
-    if let Some(l) = label {
-        let _ = resp.response.labelled_by(l);
-    }
-    changed
+    (changed, resp.response)
 }
 
-/// Câmp calculat, doar pentru citire.
-pub fn computed_field(ui: &mut Ui, label: &str, text: &str, unit: Option<&str>, tooltip: Option<&str>, danger: bool) {
+/// Câmp calculat, doar pentru citire: fără contur, pe fundal estompat. Fără unitate scrie „calculat”.
+pub fn computed_field(ui: &mut Ui, label: &str, text: &str, unit: Option<&str>, tooltip: Option<&str>, warn: bool) {
     let p = pal(ui);
     ui.vertical(|ui| {
-        field_label(ui, label, tooltip, true);
-        egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(7)).inner_margin(Margin::symmetric(8, 0)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().interact_size.y = 26.0;
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(if danger { format!("⚠ {text}") } else { text.to_string() }).monospace().color(if danger { p.danger } else { p.ink2 }));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| unit_suffix(ui, unit));
-            });
+        field_label(ui, label, tooltip);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), FIELD_H), egui::Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(8), if warn { p.warning_soft } else { p.panel2 });
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(12.0, 0.0))).layout(Layout::right_to_left(Align::Center)));
+        let note = ui.ctx().data(|d| d.get_temp::<&'static str>(egui::Id::NULL.with("computed_label"))).unwrap_or("calculat");
+        inner.label(RichText::new(unit.map_or(note.to_string(), |u| unit_text(ui.ctx(), u))).size(13.0).color(p.muted));
+        inner.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.add(egui::Label::new(RichText::new(text).size(16.0).color(if warn { p.warning } else { p.ink })).truncate());
         });
-    });
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum CardSize {
-    Normal,
-    Large,
-}
-
-/// Un rezultat: denumirea, simbolul din formule (opțional) și valoarea cu două zecimale;
-/// precizia completă rămâne în formule.
-pub fn result_card(ui: &mut Ui, label: &str, symbol: &str, value: f64, unit: &str, primary: bool, size: CardSize) {
-    let p = pal(ui);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(sym_job(label, egui::FontId::proportional(13.0), p.ink2));
-        ui.horizontal(|ui| {
-            let base = if size == CardSize::Large { 28.0 } else { 19.0 };
-            let sz = if primary { base + 3.0 } else { base };
-            ui.label(RichText::new(fmt(value, 2)).monospace().size(sz).color(if primary { p.accent } else { p.ink }));
-            if value.is_finite() {
-                ui.label(RichText::new(unit_text(ui.ctx(), unit)).size(12.0).color(p.muted));
-            }
-        });
-        if !symbol.is_empty() {
-            ui.label(sym_job(symbol, egui::FontId::monospace(12.0), p.muted));
-        }
     });
 }
 
@@ -507,14 +660,15 @@ pub fn guide_banner(ui: &mut Ui, title: &str, hint: &str, button: &str) -> bool 
     let p = pal(ui);
     egui::Frame::new()
         .fill(p.accent_soft)
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(16, 12))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(20, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(title).color(p.ink));
-                    ui.label(RichText::new(hint).size(12.5).color(p.muted));
+                    ui.set_max_width((ui.available_width() - 230.0).max(160.0));
+                    ui.label(RichText::new(title).font(medium(16.0)).color(p.ink));
+                    ui.add(egui::Label::new(RichText::new(hint).size(14.0).color(p.muted)).wrap());
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| primary_button(ui, button).clicked()).inner
             })
@@ -523,19 +677,39 @@ pub fn guide_banner(ui: &mut Ui, title: &str, hint: &str, button: &str) -> bool 
         .inner
 }
 
-/// Rând de taburi; întoarce tabul ales, dacă s-a schimbat.
-pub fn tabs(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+/// Bară de taburi: linie sub cel ales, reacție la mouse; `flag` = ceva de verificat în tab.
+/// Întoarce tabul ales, dacă s-a schimbat.
+pub fn tabs(ui: &mut Ui, labels: &[&str], selected: usize, flag: Option<usize>) -> Option<usize> {
+    const H: f32 = 48.0;
     let p = pal(ui);
     let mut out = None;
-    ui.horizontal(|ui| {
+    let r = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
         for (i, label) in labels.iter().enumerate() {
             let on = i == selected;
-            let text = RichText::new(*label).strong().color(if on { p.accent } else { p.muted });
-            if ui.add(egui::Button::new(text).fill(if on { p.accent_soft } else { Color32::TRANSPARENT }).stroke(Stroke::NONE)).clicked() && !on {
+            let galley = ui.painter().layout_no_wrap((*label).into(), medium(15.0), Color32::PLACEHOLDER);
+            let extra = if flag == Some(i) { 18.0 } else { 0.0 };
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(galley.size().x + 44.0 + extra, H), egui::Sense::click());
+            let color = if on || resp.hovered() { p.ink } else { p.muted };
+            if on || resp.hovered() {
+                ui.painter().rect_filled(rect, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, if on { p.accent_soft } else { p.panel2 });
+            }
+            ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - galley.size().y / 2.0), galley, color);
+            if flag == Some(i) {
+                ui.painter().text(egui::pos2(rect.right() - 20.0, rect.center().y), egui::Align2::CENTER_CENTER, "!", medium(16.0), p.warning);
+            }
+            if on {
+                ui.painter().hline(rect.x_range(), rect.bottom() - 1.5, Stroke::new(3.0, p.accent));
+            }
+            let enabled = resp.enabled();
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, *label));
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
                 out = Some(i);
             }
         }
     });
+    let y = r.response.rect.bottom();
+    ui.painter().hline(r.response.rect.left()..=ui.max_rect().right(), y, Stroke::new(1.0, p.border));
     out
 }
 
@@ -555,70 +729,48 @@ pub struct StepTab<'a> {
     pub label: &'a str,
     pub state: StepState,
     pub selected: bool,
-    pub last: bool,
+    /// Marginile grupului din care face parte.
+    pub group: egui::Rangef,
 }
 
-const STEP_R: f32 = 13.0;
+const STEP_R: f32 = 12.5;
 
-pub fn step_tab(ui: &mut Ui, size: egui::Vec2, s: &StepTab) -> egui::Response {
+/// Pasul în dreptunghiul `rect` (cercul sus, numele sub el).
+pub fn step_tab(ui: &mut Ui, rect: egui::Rect, s: &StepTab) -> egui::Response {
     let p = pal(ui);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    // Cercul e la nivelul butoanelor de lângă el; numele coboară sub rând, tot în zona de click.
-    let c = rect.center();
-    let hit = egui::Rect::from_min_max(egui::pos2(rect.left(), c.y - STEP_R - 6.0), egui::pos2(rect.right(), c.y + STEP_R + 24.0));
-    let resp = ui.interact(hit, ui.scope_id().with(("step", s.n)), egui::Sense::click());
-    let line = Stroke::new(1.0, p.border_strong);
-    let gap = STEP_R + 5.0;
-    if s.n > 1 {
-        ui.painter().line_segment([egui::pos2(rect.left(), c.y), egui::pos2(c.x - gap, c.y)], line);
-    }
-    if !s.last {
-        ui.painter().line_segment([egui::pos2(c.x + gap, c.y), egui::pos2(rect.right(), c.y)], line);
-    }
-    let (tone, soft, mark) = match s.state {
-        StepState::Empty => (p.muted, p.panel, s.n.to_string()),
-        StepState::Done => (p.accent, p.accent_soft, "✓".to_string()),
-        StepState::Warning => (p.warning, p.warning_soft, "!".to_string()),
+    let c = egui::pos2(rect.center().x, rect.top() + STEP_R + 1.0);
+    let resp = ui.interact(rect, ui.scope_id().with(("step", s.n)), egui::Sense::click());
+    let (tone, mark) = match s.state {
+        StepState::Empty => (p.muted, s.n.to_string()),
+        StepState::Done => (p.accent, "✓".to_string()),
+        StepState::Warning => (p.warning, "!".to_string()),
     };
     // Pasul curent: cerc plin, cu numărul lui sau cu semnul de avertizare.
     let (fill, ring, fg, mark) = if s.selected {
-        let fill = if s.state == StepState::Warning { p.warning } else { p.accent };
-        (fill, fill, p.accent_fg, if s.state == StepState::Warning { mark } else { s.n.to_string() })
+        let warn = s.state == StepState::Warning;
+        (if warn { p.warning } else { p.accent }, tone, if warn { p.panel } else { p.accent_fg }, if warn { mark } else { s.n.to_string() })
     } else {
-        (if resp.hovered() { p.panel2 } else { soft }, if s.state == StepState::Empty { p.field } else { tone }, tone, mark)
+        (if resp.hovered() { p.panel2 } else { Color32::TRANSPARENT }, if s.state == StepState::Empty { p.field } else { tone }, tone, mark)
     };
-    let medium = egui::FontFamily::Name("Medium".into());
+    let ring = if s.selected { fill } else { ring };
     ui.painter().circle(c, STEP_R, fill, Stroke::new(1.5, ring));
-    ui.painter().text(c, egui::Align2::CENTER_CENTER, mark, egui::FontId::new(13.0, medium.clone()), fg);
+    ui.painter().text(c, egui::Align2::CENTER_CENTER, mark, medium(12.5), fg);
     if let Some(name) = s.name {
-        let (font, color) = if s.selected { (egui::FontId::new(13.0, medium), p.ink) } else { (egui::FontId::proportional(13.0), if resp.hovered() { p.ink } else { p.muted }) };
-        ui.painter().text(egui::pos2(c.x, c.y + STEP_R + 6.0), egui::Align2::CENTER_TOP, name, font, color);
+        let (font, color) = if s.selected { (medium(12.5), p.ink) } else { (egui::FontId::proportional(12.5), if resp.hovered() { p.ink } else { p.muted }) };
+        let galley = ui.painter().layout_no_wrap(name.into(), font, color);
+        // Numele stă sub cerc, dar nu iese din grupul pasului.
+        let half = galley.size().x / 2.0;
+        let (lo, hi) = (s.group.min + half + 4.0, s.group.max - half - 4.0);
+        let x = if lo <= hi { c.x.clamp(lo, hi) } else { s.group.center() };
+        ui.painter().galley(egui::pos2(x - half, c.y + STEP_R + 3.0), galley, color);
     }
     describe(&resp, egui::Role::Button, s.label);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(s.label)
 }
 
-/// Lățimea celui mai lung nume de pas, cu tot cu spațiul dintre nume.
+/// Lățimea celui mai lung nume de pas.
 pub fn step_name_width(ui: &Ui, names: &[&str]) -> f32 {
-    let font = egui::FontId::new(13.0, egui::FontFamily::Name("Medium".into()));
-    names.iter().map(|t| ui.painter().layout_no_wrap((*t).into(), font.clone(), Color32::WHITE).size().x).fold(0.0, f32::max) + 8.0
-}
-
-/// Valoare centrată (etichetă deasupra, număr dedesubt), pentru tablouri de sinteză.
-/// O valoare lipsă (`None`) se afișează ca „-”.
-pub fn metric_centered(ui: &mut Ui, label: &str, value: impl Into<Option<f64>>, unit: &str, decimals: usize) {
-    let p = pal(ui);
-    ui.vertical_centered(|ui| {
-        ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(RichText::new(label).size(12.0).color(p.muted));
-        let mut job = egui::text::LayoutJob::default();
-        let value = value.into();
-        job.append(&value.map_or("-".into(), |v| fmt(v, decimals)), 0.0, egui::text::TextFormat::simple(egui::FontId::monospace(22.0), p.ink));
-        if value.is_some() && !unit.is_empty() {
-            job.append(&unit_text(ui.ctx(), unit), 5.0, egui::text::TextFormat::simple(egui::FontId::proportional(12.0), p.muted));
-        }
-        ui.label(job);
-    });
+    names.iter().map(|t| ui.painter().layout_no_wrap((*t).into(), medium(12.5), Color32::WHITE).size().x).fold(0.0, f32::max) + 2.0
 }
 
 /// Buton plat pe toată lățimea disponibilă (paleta laterală); cel selectat are fundal discret.
@@ -634,21 +786,43 @@ pub fn tool_button_w(ui: &mut Ui, text: &str, selected: bool) -> egui::Response 
     }
 }
 
-/// Instrument din bara de lângă desen: doar pictograma; numele îl citesc cititoarele de ecran.
+/// Instrument din bara de deasupra desenului: doar pictograma; numele îl citesc cititoarele de ecran.
 pub fn tool_icon(ui: &mut Ui, name: &str, selected: bool, icon: impl FnOnce(&egui::Painter, egui::Pos2, Color32)) -> egui::Response {
     let p = pal(ui);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(32.0, 30.0), egui::Sense::click_and_drag());
-    let fill = if selected {
-        p.accent_soft
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::click_and_drag());
+    let (fill, color) = if selected {
+        (p.accent, p.accent_fg)
     } else if resp.hovered() {
-        p.border
+        (p.panel2, p.ink)
     } else {
-        p.panel2
+        (Color32::TRANSPARENT, if ui.is_enabled() { p.ink2 } else { p.border_strong })
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
-    icon(ui.painter(), rect.center(), if selected { p.accent } else { p.ink2 });
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    icon(ui.painter(), rect.center(), color);
     describe(&resp, egui::Role::Button, name);
     resp
+}
+
+/// Panou plutitor peste desen, fixat cu colțul `pivot` în punctul `at`.
+pub fn floating(ctx: &egui::Context, id: &str, pivot: egui::Align2, at: egui::Pos2, margin: i8, add: impl FnOnce(&mut Ui)) -> egui::Rect {
+    let p = palette(ctx);
+    let dark = ctx.global_style().visuals.dark_mode;
+    egui::Area::new(egui::Id::unique(id))
+        .order(egui::Order::Middle)
+        .pivot(pivot)
+        .fixed_pos(at)
+        .constrain(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(p.panel)
+                .stroke(Stroke::new(1.0, p.border))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::same(margin))
+                .shadow(egui::epaint::Shadow { offset: [0, 5], blur: 18, spread: 0, color: Color32::from_black_alpha(if dark { 100 } else { 45 }) })
+                .show(ui, add);
+        })
+        .response
+        .rect
 }
 
 /// Celulă de tabel cu lățime fixă, aliniată la dreapta (cifrele se citesc pe coloană).
@@ -663,10 +837,18 @@ pub fn right_cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
 /// Buton pătrat cu pictogramă desenată de `icon` (painter, dreptunghi, culoare, fundal), cu fundal discret.
 pub fn icon_button(ui: &mut Ui, tip: &str, icon: impl FnOnce(&egui::Painter, egui::Rect, Color32, Color32)) -> egui::Response {
     let p = pal(ui);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 30.0), egui::Sense::click());
-    let fill = if resp.hovered() { p.accent_soft } else { p.panel2 };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-    icon(ui.painter(), rect, if resp.hovered() { p.accent } else { p.ink2 }, fill);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::click());
+    let hot = resp.hovered() && ui.is_enabled();
+    let fill = if hot { p.accent_soft } else { p.panel };
+    ui.painter().rect(rect, CornerRadius::same(8), fill, Stroke::new(1.0, if hot { p.accent } else { p.border }), egui::StrokeKind::Inside);
+    let color = if !ui.is_enabled() {
+        p.border_strong
+    } else if hot {
+        p.accent
+    } else {
+        p.ink2
+    };
+    icon(ui.painter(), rect, color, fill);
     describe(&resp, egui::Role::Button, tip);
     resp.on_hover_text(tip)
 }
@@ -718,18 +900,18 @@ pub fn confirm_delete(ui: &mut Ui, id: egui::Id, tip: &str, confirm_text: &str) 
 
 pub fn primary_button(ui: &mut Ui, text: &str) -> egui::Response {
     let p = pal(ui);
-    ui.add(egui::Button::new(RichText::new(text).color(p.accent_fg).strong()).fill(p.accent).stroke(Stroke::NONE).corner_radius(CornerRadius::same(8)))
+    ui.add(egui::Button::new(RichText::new(text).font(medium(14.5)).color(p.accent_fg)).fill(p.accent).stroke(Stroke::NONE).corner_radius(CornerRadius::same(8)))
 }
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> egui::Response {
     let p = pal(ui);
-    ui.add(egui::Button::new(RichText::new(text).color(p.ink2)).fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(8)))
+    ui.add(egui::Button::new(RichText::new(text).font(medium(14.5)).color(p.ink)).fill(p.panel).stroke(Stroke::new(1.0, p.border_strong)).corner_radius(CornerRadius::same(8)))
 }
 
 pub fn danger_button(ui: &mut Ui, text: &str, armed: bool) -> egui::Response {
     let p = pal(ui);
     let (fg, bg) = if armed { (Color32::WHITE, p.danger) } else { (p.ink2, p.panel2) };
-    ui.add(egui::Button::new(RichText::new(text).color(fg).size(12.5)).fill(bg).stroke(Stroke::NONE))
+    ui.add(egui::Button::new(RichText::new(text).color(fg).font(medium(14.5))).fill(bg).stroke(Stroke::NONE))
 }
 
 /// `n` coloane egale care trec pe mai multe rânduri când una ar fi mai îngustă de `min_w`.
@@ -769,25 +951,6 @@ pub fn cols<R>(ui: &mut Ui, n: usize, min_w: f32, add: impl FnOnce(&mut [Ui]) ->
     }
     ui.allocate_rect(egui::Rect::from_min_size(top, egui::vec2(avail, height)), egui::Sense::hover());
     out
-}
-
-/// O coloană îngustă (care editează `state`) lângă conținutul principal (care îl citește); în
-/// ferestre mici, deasupra lui.
-pub fn split<S>(ui: &mut Ui, side_w: f32, state: &mut S, side: impl FnOnce(&mut Ui, &mut S), main: impl FnOnce(&mut Ui, &S)) {
-    if ui.available_width() < side_w + 480.0 {
-        card(ui, |ui| side(ui, state));
-        ui.add_space(12.0);
-        main(ui, state);
-        return;
-    }
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(side_w);
-            card(ui, |ui| side(ui, state));
-        });
-        ui.add_space(12.0);
-        ui.vertical(|ui| main(ui, state));
-    });
 }
 
 /// Conținut centrat cu lățime maximă (echivalentul `max-w-* mx-auto`). Lățimea e „fluidă”:
@@ -857,6 +1020,12 @@ mod glyph_tests {
             include_str!("steps.rs"),
             include_str!("canvas.rs"),
             include_str!("network_ui.rs"),
+            include_str!("sizing_ui.rs"),
+            include_str!("results_ui.rs"),
+            include_str!("art.rs"),
+            include_str!("check_ui.rs"),
+            include_str!("app/shell.rs"),
+            include_str!("app/home.rs"),
             include_str!("charts.rs"),
             include_str!("map_ui.rs"),
             include_str!("view3d.rs"),

@@ -24,13 +24,13 @@ impl ColorBy {
     pub const ALL: [(ColorBy, &'static str); 4] = [(ColorBy::None, "none"), (ColorBy::Velocity, "velocity"), (ColorBy::Pressure, "pressure"), (ColorBy::Diameter, "diameter")];
 
     pub fn of(p: &ProjectData) -> Self {
-        let key = p.network_canvas_settings.get(SETTING).and_then(Value::as_str).unwrap_or("none");
+        let key = p.network_canvas_settings.get(SETTING).and_then(Value::as_str).unwrap_or("pressure");
         Self::ALL.iter().find(|(_, k)| *k == key).map_or(ColorBy::None, |x| x.0)
     }
 
     pub fn store(self, p: &mut ProjectData) {
         let key = Self::ALL.iter().find(|(c, _)| *c == self).map_or("none", |x| x.1);
-        p.network_canvas_settings.set(SETTING, if self == ColorBy::None { Value::Null } else { json!(key) });
+        p.network_canvas_settings.set(SETTING, json!(key));
     }
 }
 
@@ -39,6 +39,7 @@ pub struct Tints {
     /// Culoarea fiecărui tronson de calcul, după id.
     pub colors: HashMap<String, Color32>,
     pub legend: Vec<(Color32, String)>,
+    pub title: String,
 }
 
 const fn rgb(c: u32) -> Color32 {
@@ -47,7 +48,7 @@ const fn rgb(c: u32) -> Color32 {
 
 /// Treapta `i` din `n` a unei scări cu o singură nuanță; valorile mari ies mai tare în evidență.
 fn ramp(i: usize, n: usize, dark: bool) -> Color32 {
-    let (from, to) = if dark { (rgb(0x4A6478), rgb(0xC9E2F5)) } else { (rgb(0x9DBBD0), rgb(0x17374F)) };
+    let (from, to) = if dark { (rgb(0x3A7DB5), rgb(0xB9E1FA)) } else { (rgb(0x6DBCEB), rgb(0x17497A)) };
     from.lerp_to_gamma(to, if n < 2 { 1.0 } else { i as f32 / (n - 1) as f32 })
 }
 
@@ -102,10 +103,14 @@ pub fn compute(p: &ProjectData, r: &ProjectResults, t: &I18n, dark: bool) -> Tin
             secs.iter().map(|s| sizes.iter().position(|d| *d == s.d_std_ext).unwrap_or(sizes.len())).collect()
         }
     };
-    let colors = secs.iter().zip(&class).map(|(s, c)| (s.id.clone(), classes[*c].0)).collect();
-    // Legenda arată doar clasele prezente în rețea.
-    let legend = classes.into_iter().enumerate().filter(|(i, _)| class.contains(i)).map(|(_, x)| x).collect();
-    Tints { colors, legend }
+    // Tronsoanele fără valoare rămân în culoarea lor.
+    let known = |c: usize| c + 1 < classes.len();
+    let colors = secs.iter().zip(&class).filter(|(_, c)| known(**c)).map(|(s, c)| (s.id.clone(), classes[*c].0)).collect();
+    // Legenda arată doar clasele prezente în rețea (ultima clasă = fără valoare).
+    let n = classes.len();
+    let legend = classes.into_iter().enumerate().filter(|(i, _)| *i + 1 < n && class.contains(i)).map(|(_, x)| x).collect();
+    let title = ColorBy::ALL.iter().find(|x| x.0 == mode).map_or("", |x| t.t(&format!("tint.{}", x.1))).to_string();
+    Tints { colors, legend, title }
 }
 
 #[cfg(test)]
@@ -127,6 +132,8 @@ mod tests {
         }
         compute_network(&mut p).unwrap();
         let r = results(&p);
+        assert_eq!(ColorBy::of(&p), ColorBy::Pressure, "implicit");
+        ColorBy::None.store(&mut p);
         assert!(compute(&p, &r, &t, false).colors.is_empty());
         for (mode, legend) in [(ColorBy::Velocity, 3), (ColorBy::Pressure, 3), (ColorBy::Diameter, 2)] {
             mode.store(&mut p);

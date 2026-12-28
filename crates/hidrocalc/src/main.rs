@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod art;
 mod canvas;
 mod charts;
 mod check_ui;
@@ -13,6 +14,8 @@ mod map_ui;
 mod mesh3d;
 mod network_ui;
 mod offscreen;
+mod results_ui;
+mod sizing_ui;
 mod steps;
 mod terrain_sync;
 mod theme;

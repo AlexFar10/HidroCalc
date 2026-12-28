@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn lookup_and_interpolation() {
         let i = I18n::new(Lang::Ro);
-        assert_eq!(i.list("steps.names").len(), 9);
+        assert_eq!(i.list("steps.names").len(), 11);
         assert!(i.tf("step7.crWarning", &[("diff", "3.00")]).contains("3.00"));
         assert_eq!(i.t("nu.exista"), "nu.exista");
         let en = I18n::new(Lang::En);
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn every_tip_has_an_english_translation() {
         let en = I18n::new(Lang::En);
-        let sources = [include_str!("steps.rs"), include_str!("network_ui.rs")];
+        let sources = [include_str!("steps.rs"), include_str!("sizing_ui.rs")];
         let mut n = 0;
         for src in sources {
             for part in src.split("t.tip(\"").skip(1) {

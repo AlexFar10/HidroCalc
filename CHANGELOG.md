@@ -1,5 +1,22 @@
 # Jurnal de modificări
 
+## Nepublicat (ramura `redesign`)
+
+**Interfață nouă**
+- Unsprezece pași scurți, grupați pe Date, Debite, Rețea și Predare. Fostul pas 8 e împărțit în Traseu și Dimensionare, iar fostul pas 9 în Rezultate și Documente.
+- Fără bară laterală: numele proiectului din stânga sus deschide meniul (istoric, duplicare, import, limbă).
+- Fiecare pas arată datele alături de un desen care se schimbă odată cu ele: creșterea populației, drumul apei, hidrantul, rezervorul pe deal.
+- Traseu: desenul ocupă tot ecranul, cu uneltele deasupra lui; datele tronsonului ales apar în dreapta.
+- Dimensionare: tabel scurt, cu diametrul ales direct din listă; „Toate coloanele” arată tabelul complet. Catalogul de conducte e desenat la scară.
+- Rezultate: lista problemelor cu „Rezolvă”, care duce la pasul lor, și presiunea de-a lungul traseului cel mai dezavantajat.
+- Documente: câte un card cu previzualizare pentru fiecare fișier și „Exportă tot dosarul”.
+- Ecranul de start: proiectul la care s-a lucrat ultima dată, apoi celelalte, cu desenul rețelei și stadiul lor.
+- Formulele se văd cu „Arată calculul”.
+
+**Exporturi și iconiță**
+- Imaginile și modelele 3D arată toată rețeaua, la cotele reale ale terenului (înainte erau capturi de ecran, iar conductele din STL stăteau sub teren).
+- Iconița stă pe o plăcuță deschisă, ca pe macOS.
+
 ## 0.3.0
 
 **Funcții noi**

@@ -8,7 +8,7 @@ repo-ul `Hidro`: totul e scris în Rust, interfața în [egui](https://github.co
 
 | Crate | Rol |
 |---|---|
-| `crates/hidro-core` | Logica de domeniu, fără interfață: modelul `ProjectData` (JSON compatibil cu aplicația React), formulele (pașii 3–8), lanțul de calcul, cotele de teren DEM. |
+| `crates/hidro-core` | Logica de domeniu, fără interfață: modelul `ProjectData` (JSON compatibil cu aplicația React), formulele (pașii 3–9), lanțul de calcul, cotele de teren DEM. |
 | `crates/hidrocalc` | Aplicația egui: ecranul de start, pașii, persistența SQLite, traducerile RO/EN. |
 | `assets/locales` | Traducerile (aceleași chei ca în aplicația React, plus secțiunea `native`). |
 | `assets/fonts` | Roboto (interfața) și DejaVu Sans, font de rezervă pentru săgeți și simboluri (licențe: `LICENSE_ROBOTO.txt`, `LICENSE_DEJAVU.txt`). |
@@ -23,7 +23,7 @@ cargo build --release -p hidrocalc
 ```
 
 `cargo test -p hidrocalc snapshots` randează fără fereastră ecranul de start și cei
-9 pași (temă luminoasă și întunecată) în `target/ui-snapshots/`, pentru verificare vizuală.
+11 pași (temă luminoasă și întunecată) în `target/ui-snapshots/`, pentru verificare vizuală.
 
 ## Aplicații pentru macOS și Windows
 
@@ -102,13 +102,13 @@ Toate funcțiile aplicației React/Tauri sunt migrate.
 |---|---|
 | Ecran de start, import/export JSON, salvare automată, RO/EN, temă luminoasă/întunecată | ✅ |
 | Pașii 1–7 cu formule și rezultate | ✅ |
-| Pasul 8: tabel tronsoane (override-uri), inspector, constante, diametre PEHD, calcul live | ✅ |
-| Pasul 8: editor schemă — unelte, snap, zoom/pan, etichete, culori, subsisteme cu porturi, redimensionare, anulare | ✅ |
+| Dimensionare: tabel tronsoane (override-uri), inspector, constante, diametre PEHD, calcul live | ✅ |
+| Traseu: editor schemă — unelte, snap, zoom/pan, etichete, culori, subsisteme cu porturi, redimensionare, anulare | ✅ |
 | Hartă OSM (cache pe disc), ancorare cu Nominatim, opacitate, rotire, blocare pan/zoom/rotire | ✅ |
 | Cote teren automate din DEM și din puncte topo (CSV/GPX/KML, Stereo 70) | ✅ |
 | Vedere 3D: teren DEM, conducte la adâncimea de pozare, noduri, etichete | ✅ (fără modele .gltf) |
-| Pasul 9: indicatori, grafice, tabel rezultate | ✅ |
-| Exporturi (pasul 9, pe secțiuni, individual sau multiplu): JSON proiect, PNG/DXF plan 2D, PNG/DXF/GLB/STL 3D, Memoriu tehnic (.docx), raport și planșă (.pdf), Excel, EPANET, profil DXF | ✅ |
+| Rezultate: indicatori, grafice, tabel rezultate | ✅ |
+| Documente (individual sau tot dosarul): JSON proiect, PNG/DXF plan 2D, PNG/DXF/GLB/STL 3D, Memoriu tehnic (.docx), raport și planșă (.pdf), Excel, EPANET, profil DXF | ✅ |
 
 Diferențe față de versiunea React: vederea 3D e desenată cu egui (fără modele .gltf, cu modele procedurale);
-Memoriul tehnic se generează ca .docx dintr-un șablon încorporat; captura PNG are rezoluția ecranului.
+Memoriul tehnic se generează ca .docx dintr-un șablon încorporat; imaginile PNG arată toată rețeaua, indiferent de mărirea de pe ecran.
