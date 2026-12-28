@@ -248,19 +248,14 @@ pub struct CanvasUi {
     tiles: Option<crate::tiles::TileCache>,
     pub map: crate::map_ui::MapWindow,
     last_rect: Rect,
-    /// Captura PNG în curs: ascunde indicatorii de interfață și așteaptă imaginea ecranului.
+    /// Se desenează imaginea exportată: tema luminoasă, fără indicatorii de interfață.
     capturing: bool,
-    /// Cadre rămase în modul „captură” înainte de a cere imaginea.
-    png_pending: u8,
     /// Cursorul de la tastatură (în coordonate de schemă), când se desenează fără mouse.
     kb_cursor: Option<Pos2>,
     /// Începutul unui tronson început cu tastatura (Enter), în așteptarea capătului.
     kb_tronson: Option<Pos2>,
-    png_rx: Option<std::sync::mpsc::Receiver<std::sync::Arc<egui::ColorImage>>>,
     /// Mesaj pentru utilizator (text, eroare), preluat de aplicație ca notificare.
     pub notice: Option<(String, bool)>,
-    /// PNG-ul gata (sau eroarea), preluat de aplicație pentru salvare.
-    pub png_ready: Option<Result<Vec<u8>, String>>,
 }
 
 impl Default for CanvasUi {
@@ -293,12 +288,9 @@ impl Default for CanvasUi {
             map: Default::default(),
             last_rect: Rect::NOTHING,
             capturing: false,
-            png_pending: 0,
             kb_cursor: None,
             kb_tronson: None,
-            png_rx: None,
             notice: None,
-            png_ready: None,
         }
     }
 }
@@ -411,53 +403,79 @@ impl CanvasUi {
         (world, false)
     }
 
-    /// Preia captura cerută cu `request_png` și o decupează pe zona canvasului.
-    fn finish_png(&mut self, ctx: &egui::Context) {
-        if self.png_pending > 0 {
-            self.png_pending -= 1;
-            ctx.request_repaint();
-            if self.png_pending > 0 {
-                return;
-            }
-            let (tx, rx) = std::sync::mpsc::channel();
-            ctx.request_screenshot(move |img| {
-                let _ = tx.send(img);
-            });
-            self.png_rx = Some(rx);
-            return;
+    /// Planul 2D ca imagine PNG: toată rețeaua încadrată, în tema luminoasă, cu titlu, nord și
+    /// scară grafică. Se desenează în memorie, deci nu contează ce se vede pe ecran; dacă harta
+    /// nu se încarcă în timp util, imaginea iese fără ea.
+    pub fn plan_png(t: &I18n, p: &ProjectData, r: &hidro_core::pipeline::ProjectResults, source: crate::tiles::MapSource) -> Result<Vec<u8>, String> {
+        let mut p = p.clone();
+        // Harta blocată pe loc e un ajutor de desen; în imagine stă sub rețea.
+        for key in ["mapLockPan", "mapLockZoom", "mapLockedState"] {
+            set_setting(&mut p, key, Value::Null);
         }
-        let Some(img) = self.png_rx.as_ref().and_then(|rx| rx.try_recv().ok()) else {
-            if self.png_rx.is_some() {
-                ctx.request_repaint();
+        let mut c = Self { capturing: true, fitted: true, tints: crate::tint::compute(&p, r, t, false), problems: crate::check_ui::problem_sections(&p, r), ..Default::default() };
+        c.map.source = source;
+        let pts: Vec<Pos2> = p.network_schema.iter().flat_map(anchor_points).collect();
+        let tall = !pts.is_empty() && Rect::from_points(&pts).aspect_ratio() < 0.9;
+        let size = if tall { Vec2::new(990.0, 1400.0) } else { Vec2::new(1400.0, 990.0) };
+        let head = if p.general.name.is_empty() { 0.0 } else { 56.0 };
+        let img = crate::offscreen::render(size, 2.0, |ui| {
+            let ctx = ui.ctx().clone();
+            let (page, resp) = ui.allocate_exact_size(size, Sense::hover());
+            let page = Rect::from_min_size(page.min, size);
+            ui.painter().rect_filled(page, 0.0, Color32::WHITE);
+            let rect = Rect::from_min_max(page.min + Vec2::new(0.0, head), page.max);
+            if crate::map_ui::anchor(&p).is_some() {
+                let source = c.map.source.clone();
+                c.tiles.get_or_insert_with(|| crate::tiles::TileCache::new(&ctx, source)).poll(&ctx);
             }
-            return;
-        };
-        self.png_rx = None;
-        self.capturing = false;
-        let (rgba, w, h) = crop_rgba(&img, self.last_rect, ctx.pixels_per_point());
-        let mut png = Vec::new();
-        let enc = image::codecs::png::PngEncoder::new(&mut png);
-        self.png_ready = Some(match image::ImageEncoder::write_image(enc, &rgba, w as u32, h as u32, image::ExtendedColorType::Rgba8) {
-            Ok(()) => Ok(png),
-            Err(e) => Err(e.to_string()),
+            c.fit(&p.network_schema, rect);
+            c.paint(ui, rect, &mut p, &resp);
+            c.paint_frame(ui.painter(), page, rect, &p);
+            !c.tiles.as_ref().is_some_and(|t| t.loading())
         });
+        crate::offscreen::png(&img)
     }
 
-    /// Se face captura PNG (mereu în tema luminoasă).
-    pub fn is_capturing(&self) -> bool {
-        self.capturing
+    /// Vederea pe o zonă goală, foarte apropiată.
+    #[cfg(test)]
+    pub fn look_away_for_test(&mut self) {
+        (self.zoom, self.pan, self.fitted) = (ZOOM_MAX, Vec2::splat(-1.0e5), true);
     }
 
-    /// Cere captura PNG a planului 2D: desenul trece întâi două cadre în modul „captură” (fără
-    /// selecție și indicatori, în tema luminoasă), apoi se ia imaginea.
-    pub fn request_png(&mut self, ctx: &egui::Context) {
-        if self.png_rx.is_some() || self.png_pending > 0 {
-            return;
+    /// Titlul, nordul și scara grafică din jurul imaginii exportate.
+    fn paint_frame(&self, painter: &egui::Painter, page: Rect, rect: Rect, p: &ProjectData) {
+        let ink = rgb(0x1B1E21);
+        let g = &p.general;
+        let medium = |s: f32| FontId::new(s, egui::FontFamily::Name("Medium".into()));
+        let title = painter.text(Pos2::new(page.left() + 24.0, (page.top() + rect.top()) / 2.0), Align2::LEFT_CENTER, &g.name, medium(20.0), ink);
+        let place = [g.locality.as_str(), g.county.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        if rect.top() > page.top() {
+            painter.text(Pos2::new((title.right() + 16.0).max(page.left()), title.center().y), Align2::LEFT_CENTER, place, FontId::proportional(14.0), rgb(0x535A61));
         }
-        self.selected = None;
-        self.capturing = true;
-        self.png_pending = 2;
-        ctx.request_repaint();
+        let plate = |r: Rect| painter.rect_filled(r, CornerRadius::same(6), Color32::from_white_alpha(225));
+
+        // Nordul urmează rotirea hărții.
+        let c = Pos2::new(rect.right() - 44.0, rect.top() + 78.0);
+        plate(Rect::from_center_size(c + Vec2::new(0.0, 4.0), Vec2::new(52.0, 72.0)));
+        let (s, co) = (crate::map_ui::rotation(p) as f32).to_radians().sin_cos();
+        let at = |x: f32, y: f32| c + Vec2::new(x * co - y * s, x * s + y * co);
+        painter.add(Shape::convex_polygon(vec![at(0.0, -24.0), at(9.0, 14.0), at(0.0, 6.0)], ink, Stroke::NONE));
+        painter.add(Shape::closed_line(vec![at(0.0, -24.0), at(0.0, 6.0), at(-9.0, 14.0)], Stroke::new(1.2, ink)));
+        painter.text(c + Vec2::new(0.0, 18.0), Align2::CENTER_TOP, "N", medium(14.0), ink);
+
+        // Scara grafică: o lungime rotundă, de cel mult 220 de puncte.
+        let px_per_m = self.zoom / meters_per_px(scale_ratio(p)) as f32;
+        let most = 220.0 / px_per_m;
+        let unit = 10f32.powf(most.log10().floor());
+        let len = [5.0, 2.0, 1.0].into_iter().map(|k| k * unit).find(|l| *l <= most).unwrap_or(unit);
+        let w = len * px_per_m;
+        let a = Pos2::new(rect.right() - 40.0 - w, rect.bottom() - 26.0);
+        plate(Rect::from_min_max(a - Vec2::new(16.0, 30.0), a + Vec2::new(w + 26.0, 14.0)));
+        painter.rect_stroke(Rect::from_min_size(a, Vec2::new(w, 6.0)), 0.0, Stroke::new(1.2, ink), egui::StrokeKind::Middle);
+        painter.rect_filled(Rect::from_min_size(a, Vec2::new(w / 2.0, 6.0)), 0.0, ink);
+        for (k, text) in [(0.0, "0".to_string()), (1.0, if len >= 1000.0 { format!("{} km", len / 1000.0) } else { format!("{len} m") })] {
+            painter.text(a + Vec2::new(w * k, -5.0), Align2::CENTER_BOTTOM, text, FontId::proportional(13.0), ink);
+        }
     }
 
     /// Comenzile de la tastatură ale desenului (apelat doar când desenul are focus).
@@ -752,7 +770,6 @@ impl CanvasUi {
 
     /// `height` = înălțimea zonei de desen (reglabilă, vezi `network_ui::area_height`).
     pub fn ui(&mut self, ui: &mut Ui, t: &I18n, p: &mut ProjectData, height: f32) {
-        self.finish_png(&ui.ctx().clone());
         self.map.poll(p);
         self.offline_text = t.t("native.mapOffline");
         if self.selected.is_none() {
@@ -1396,7 +1413,7 @@ impl CanvasUi {
         let painter = ui.painter_at(rect);
         // Captura PNG se face mereu în tema luminoasă.
         let cl = Colors::new(ui.visuals().dark_mode && !self.capturing);
-        painter.rect_filled(rect, CornerRadius::same(10), cl.bg);
+        painter.rect_filled(rect, CornerRadius::same(if self.capturing { 0 } else { 10 }), cl.bg);
         let origin = rect.min;
         let view = crate::map_ui::View { origin, pan: self.pan, zoom: self.zoom };
         if let (Some(a), Some(tiles)) = (crate::map_ui::anchor(p), self.tiles.as_mut()) {
@@ -1406,7 +1423,9 @@ impl CanvasUi {
                 painter.text(rect.center_top() + Vec2::new(0.0, 12.0), Align2::CENTER_TOP, self.offline_text, FontId::proportional(12.5), cl.red);
             }
         }
-        painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, pal(ui).border), egui::StrokeKind::Inside);
+        if !self.capturing {
+            painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, pal(ui).border), egui::StrokeKind::Inside);
+        }
         let mpp = meters_per_px(scale_ratio(p));
         let z = self.zoom;
         let vs = self.vs();
@@ -1556,7 +1575,10 @@ impl CanvasUi {
             let txt = format!("x {}   y {}", format_dist(wp.x as f64 * mpp), format_dist(wp.y as f64 * mpp));
             painter.text(rect.left_bottom() + Vec2::new(10.0, -8.0), Align2::LEFT_BOTTOM, txt, FontId::monospace(11.0), rgb(0x7A8087));
         }
-        painter.text(rect.right_bottom() + Vec2::new(-10.0, -8.0), Align2::RIGHT_BOTTOM, format!("1:{}", scale_ratio(p)), FontId::monospace(11.0), rgb(0x7A8087));
+        // Pe imaginea exportată raportul n-ar mai fi adevărat; acolo e o scară grafică.
+        if !self.capturing {
+            painter.text(rect.right_bottom() + Vec2::new(-10.0, -8.0), Align2::RIGHT_BOTTOM, format!("1:{}", scale_ratio(p)), FontId::monospace(11.0), rgb(0x7A8087));
+        }
     }
 
     fn paint_legend(&self, painter: &egui::Painter, rect: Rect, cl: Colors) {
@@ -1704,20 +1726,6 @@ fn ports_editor(ui: &mut Ui, t: &I18n, el: &mut SchemaElement) {
             ports.remove(i);
         }
     });
-}
-
-/// Zona `r` (în puncte) din captura ecranului, ca RGBA; întoarce și dimensiunile.
-pub(crate) fn crop_rgba(img: &egui::ColorImage, r: Rect, ppp: f32) -> (Vec<u8>, usize, usize) {
-    let (x0, y0) = ((r.min.x * ppp).round().max(0.0) as usize, (r.min.y * ppp).round().max(0.0) as usize);
-    let w = ((r.width() * ppp).round() as usize).min(img.size[0].saturating_sub(x0));
-    let h = ((r.height() * ppp).round() as usize).min(img.size[1].saturating_sub(y0));
-    let mut rgba = Vec::with_capacity(w * h * 4);
-    for y in y0..y0 + h {
-        for x in x0..x0 + w {
-            rgba.extend_from_slice(&img.pixels[y * img.size[0] + x].to_array());
-        }
-    }
-    (rgba, w, h)
 }
 
 #[cfg(test)]

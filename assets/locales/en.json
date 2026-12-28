@@ -643,6 +643,7 @@
       "manhole": "Manhole",
       "airManhole": "Air-release manhole",
       "pipe": "Pipe De {{de}} mm",
+      "pipeUnsized": "Pipe (diameter not computed)",
       "project": "Project",
       "place": "Location",
       "beneficiary": "Client",

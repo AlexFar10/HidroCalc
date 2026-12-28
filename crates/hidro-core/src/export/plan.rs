@@ -60,9 +60,11 @@ fn draw(p: &ProjectData, els: &[&SchemaElement], pts: &[(f64, f64)], today: &str
     d.rect(BINDING, MARGIN, W - BINDING - MARGIN, H - 2.0 * MARGIN, None, Some((0.7, INK)));
 
     let mut sizes: Vec<f64> = Vec::new();
+    let mut unsized_pipes = false;
     for e in els.iter().filter(|e| e.kind == SchemaKind::Tronson) {
         let sec = section_for(e, &p.network_sections);
         let de = sec.map_or(0.0, |s| s.d_std_ext);
+        unsized_pipes |= de <= 0.0;
         if de > 0.0 && !sizes.contains(&de) {
             sizes.push(de);
         }
@@ -103,7 +105,7 @@ fn draw(p: &ProjectData, els: &[&SchemaElement], pts: &[(f64, f64)], today: &str
 
     north(&mut d, W - MARGIN - 16.0, MARGIN + 20.0, p.network_canvas_settings.get("mapRotation").and_then(Value::as_f64).unwrap_or(0.0));
     scale_bar(&mut d, W - MARGIN - 70.0, H - MARGIN - TITLE_H - 6.0, scale);
-    legend(&mut d, els, &mut sizes, t);
+    legend(&mut d, els, &mut sizes, unsized_pipes, t);
     title_block(&mut d, p, scale, today, t);
     d.finish()
 }
@@ -154,7 +156,7 @@ fn scale_bar(d: &mut Pdf, x: f64, y: f64, scale: f64) {
     d.text(x + 40.0, y - 1.0, &format!("{} m", meters * 4.0), Font::Regular, 7.0, Align::Center, INK);
 }
 
-fn legend(d: &mut Pdf, els: &[&SchemaElement], sizes: &mut [f64], t: Tr) {
+fn legend(d: &mut Pdf, els: &[&SchemaElement], sizes: &mut [f64], unsized_pipes: bool, t: Tr) {
     let (x, top) = (BINDING + 6.0, H - MARGIN - TITLE_H);
     d.text(x, top + 6.0, &t("export.plan.legend", &[]), Font::Medium, 10.0, Align::Left, INK);
     let mut row = 0;
@@ -176,6 +178,9 @@ fn legend(d: &mut Pdf, els: &[&SchemaElement], sizes: &mut [f64], t: Tr) {
     sizes.sort_by(f64::total_cmp);
     for de in sizes.iter() {
         place(d, &t("export.plan.pipe", &[("de", &de.to_string())]), &|d, x, y| d.line(x - 5.0, y, x + 5.0, y, pipe_width(*de), PIPE));
+    }
+    if unsized_pipes {
+        place(d, &t("export.plan.pipeUnsized", &[]), &|d, x, y| d.line(x - 5.0, y, x + 5.0, y, pipe_width(0.0), PIPE));
     }
 }
 

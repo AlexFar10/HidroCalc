@@ -263,6 +263,20 @@ fn terrain_mesh(g: &TerrainGrid, heights: Vec<f64>, min_h: f64, max_h: f64, to_v
     Terrain { nx: g.nx, ny: g.ny, positions, heights, min_h, max_h }
 }
 
+/// Traseul cu puncte la cel mult `step` distanță (cel mult 200 pe segment).
+fn densify(path: &[(f64, f64)], step: f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = path.first().copied().into_iter().collect();
+    for s in path.windows(2) {
+        let (a, b) = (s[0], s[1]);
+        let n = (((b.0 - a.0).hypot(b.1 - a.1) / step).ceil() as usize).clamp(1, 200);
+        out.extend((1..=n).map(|k| {
+            let f = k as f64 / n as f64;
+            (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
+        }));
+    }
+    out
+}
+
 pub fn build(inp: &Input) -> Scene {
     let m = meters_per_px(inp.scale_ratio);
     let dem = inp.terrain.filter(|g| g.is_valid() && g.heights.iter().any(Option::is_some));
@@ -345,8 +359,16 @@ pub fn build(inp: &Input) -> Scene {
         }
         None => (None, f64::INFINITY, f64::NEG_INFINITY),
     };
+    // Rezervorul stă pe teren: la cota tronsonului legat de el, altfel la cea din model; cota
+    // branșamentului (pasul Rezervor) e doar ultima variantă.
+    let reservoir_at = |x: f64, y: f64| {
+        let near = known.iter().map(|k| ((k.0 - x).hypot(k.1 - y), k.2)).filter(|k| k.0 <= 2.0 * CONNECT_THRESH_PX).min_by(|a, b| a.0.total_cmp(&b.0));
+        near.map(|k| k.1).or_else(|| terrain_at(x, y)).or(res_ground).unwrap_or(fallback)
+    };
+    let node_ground = |el: &SchemaElement| if el.kind == SchemaKind::Rezervor { reservoir_at(el.x, el.y) } else { ground_at(el.x, el.y, None) };
     let mut all: Vec<f64> = known.iter().map(|e| e.2).collect();
-    all.push(res_ground.unwrap_or(fallback));
+    all.push(fallback);
+    all.extend(nodes_raw.iter().map(|el| node_ground(el)));
     if terrain_h.is_some() {
         all.push(t_min);
     }
@@ -361,8 +383,11 @@ pub fn build(inp: &Input) -> Scene {
             let (x2, y2) = (tr.x2.unwrap_or(tr.x), tr.y2.unwrap_or(tr.y));
             let g_up = ground_at(tr.x, tr.y, ends[i * 2].2);
             let g_dn = ground_at(x2, y2, ends[i * 2 + 1].2);
-            // Terenul în punctele de inflexiune: din grilă, altfel pe linia dintre capete.
-            let path = tr.path();
+            // Cu model de teren, conducta îi urmează relieful (corectat să treacă prin cotele
+            // capetelor); altfel cotele stau pe linia dintre capete.
+            let path = if dem.is_some() { densify(&tr.path(), CELL_M / m) } else { tr.path() };
+            let off = |x: f64, y: f64, h: f64| terrain_at(x, y).map_or(0.0, |z| h - z);
+            let (off_up, off_dn) = (off(tr.x, tr.y, g_up), off(x2, y2, g_dn));
             let total = tr.path_length().max(1e-9);
             let mut run = 0.0;
             let mut ground: Vec<(f64, f64, f64)> = Vec::with_capacity(path.len());
@@ -373,7 +398,7 @@ pub fn build(inp: &Input) -> Scene {
                 let h = match k {
                     0 => g_up,
                     _ if k == path.len() - 1 => g_dn,
-                    _ => terrain_at(x, y).unwrap_or(g_up + (g_dn - g_up) * run / total),
+                    _ => terrain_at(x, y).map_or(g_up + (g_dn - g_up) * run / total, |z| z + off_up + (off_dn - off_up) * run / total),
                 };
                 ground.push((x, y, h));
             }
@@ -390,7 +415,7 @@ pub fn build(inp: &Input) -> Scene {
     let nodes: Vec<Node> = nodes_raw
         .iter()
         .map(|el| {
-            let g = if el.kind == SchemaKind::Rezervor { res_ground.unwrap_or_else(|| ground_at(el.x, el.y, None)) } else { ground_at(el.x, el.y, None) };
+            let g = node_ground(el);
             Node { kind: el.kind, label: el.label.clone().unwrap_or_default(), ground: to_vec(el.x, el.y, g), invert: to_vec(el.x, el.y, g - inp.pipe_depth) }
         })
         .collect();
@@ -437,6 +462,19 @@ mod tests {
         assert_eq!((g.len(), sc.pipes[0].axis.len()), (3, 3));
         assert!((g[1][2] - g[0][2] - 800.0 * 0.26458).abs() < 1e-6);
         assert!((g[1][1] - (g[0][1] + g[2][1]) / 2.0).abs() < 1e-9, "fără teren, cota e pe linia dintre capete");
+    }
+
+    #[test]
+    fn pipes_follow_the_terrain_and_the_reservoir_stands_on_it() {
+        // Un deal între capete: 100 m la margini, 140 m la mijloc.
+        let g = TerrainGrid { min_x: -100.0, min_y: -100.0, max_x: 1100.0, max_y: 100.0, nx: 3, ny: 2, heights: [100.0, 140.0, 100.0].repeat(2).into_iter().map(Some).collect(), key: String::new() };
+        let tr = SchemaElement { kind: SchemaKind::Tronson, x: 0.0, y: 0.0, x2: Some(1000.0), y2: Some(0.0), ..Default::default() };
+        let r = SchemaElement { kind: SchemaKind::Rezervor, x: -40.0, y: 0.0, ..Default::default() };
+        let sc = build(&Input { terrain: Some(&g), reservoir_ground: 5.0, ..inp_ref(&[tr, r], &[]) });
+        assert!(sc.base_elevation > 95.0, "cota branșamentului nu coboară scena: {}", sc.base_elevation);
+        let top = sc.pipes[0].ground.iter().map(|q| q[1] + sc.base_elevation).fold(0.0, f64::max);
+        assert!((top - 140.0).abs() < 2.0, "conducta trece peste deal: {top}");
+        assert!((sc.nodes[0].ground[1] + sc.base_elevation - 104.0).abs() < 1e-6);
     }
 
     #[test]

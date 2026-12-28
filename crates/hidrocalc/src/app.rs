@@ -93,23 +93,15 @@ pub struct Settings {
     pub map_source: crate::tiles::MapSource,
 }
 
-/// O captură de imagine în curs (planul 2D sau vederea 3D).
-struct ExportCap {
-    id: ExportId,
-    frames: u32,
-    requested: bool,
-    started: Instant,
-}
-
-/// Un export în desfășurare: coada, rezultatele și locul de revenire (pas, mod 2D/3D).
+/// Un export în desfășurare: coada și rezultatele.
 struct ExportJob {
     /// Folderul ales (export multiplu); `None` = dialog „Salvează ca” pentru fiecare fișier.
     folder: Option<std::path::PathBuf>,
     queue: std::collections::VecDeque<ExportId>,
     ok: Vec<std::path::PathBuf>,
     errs: Vec<String>,
-    cap: Option<ExportCap>,
-    restore: (u32, bool),
+    /// Fișierul care se pregătește pe alt fir de execuție.
+    work: Option<(ExportId, std::sync::mpsc::Receiver<Result<Vec<u8>, String>>)>,
 }
 
 /// Ce se poate anula din mesajul care anunță o acțiune.
@@ -1036,23 +1028,44 @@ impl HidroApp {
         } else {
             None
         };
-        let restore = (self.project.as_ref().map_or(1, |p| p.current_step), self.net_ui.show_3d);
-        self.export_job = Some(ExportJob { folder, queue: ids.into(), ok: Vec::new(), errs: Vec::new(), cap: None, restore });
+        self.export_job = Some(ExportJob { folder, queue: ids.into(), ok: Vec::new(), errs: Vec::new(), work: None });
     }
 
-    /// Bytes pentru exporturile care nu cer captură; `Err` cu un mesaj scurt.
-    fn export_bytes(&self, id: ExportId) -> Result<Vec<u8>, String> {
+    /// Pornește un export lent (imagini, modele 3D), pe o copie a proiectului.
+    fn export_in_background(&self, ctx: &egui::Context, id: ExportId) -> std::sync::mpsc::Receiver<Result<Vec<u8>, String>> {
         use crate::export3d::ModelFormat;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (Some(p), Some(r)) = (self.project.clone().filter(|p| !p.network_schema.is_empty()), self.results.clone()) else {
+            let _ = tx.send(Err(self.t.t("canvas.exportEmptySchema").to_string()));
+            return rx;
+        };
+        let (t, ctx) = (I18n::new(self.t.lang), ctx.clone());
+        let source = self.settings.map_source.clone();
+        let (angle, labels, network_only) = (self.net_ui.view3d.angle(), self.net_ui.view3d.labels, self.net_ui.model_without_terrain);
+        std::thread::spawn(move || {
+            use crate::view3d::View3D;
+            widgets::set_decimal_comma(t.lang == Lang::Ro);
+            let res = match id {
+                ExportId::Png2d => crate::canvas::CanvasUi::plan_png(&t, &p, &r, source),
+                ExportId::Png3d => View3D::image_png(&p, angle, labels),
+                ExportId::Glb => View3D::model_bytes(&p, ModelFormat::Glb, network_only),
+                ExportId::Stl => View3D::model_bytes(&p, ModelFormat::Stl, network_only),
+                _ => View3D::model_bytes(&p, ModelFormat::Dxf, network_only),
+            };
+            let _ = tx.send(res);
+            ctx.request_repaint();
+        });
+        rx
+    }
+
+    /// Conținutul exporturilor rapide; `Err` cu un mesaj scurt.
+    fn export_bytes(&self, id: ExportId) -> Result<Vec<u8>, String> {
         let p = self.project.as_ref().ok_or_else(|| self.t.t("exp.unavailable"))?;
         match id {
-            ExportId::Dxf3d | ExportId::Glb | ExportId::Stl if p.network_schema.is_empty() => Err(self.t.t("canvas.exportEmptySchema").to_string()),
             ExportId::Json => serde_json::to_vec_pretty(&p.to_export_json(env!("CARGO_PKG_VERSION"), &now_iso())).map_err(|e| e.to_string()),
             ExportId::Dxf2d => {
                 hidro_core::export::dxf::export(&p.network_schema, crate::canvas::scale_ratio(p)).map(String::into_bytes).ok_or_else(|| self.t.t("canvas.exportEmptySchema").to_string())
             }
-            ExportId::Dxf3d => crate::view3d::View3D::model_bytes(p, ModelFormat::Dxf),
-            ExportId::Glb => crate::view3d::View3D::model_bytes(p, ModelFormat::Glb),
-            ExportId::Stl => crate::view3d::View3D::model_bytes(p, ModelFormat::Stl),
             ExportId::DocMemoriu => {
                 use hidro_core::export::{document, docx, MEMORIU_TEMPLATE};
                 let res = self.results.as_ref().ok_or_else(|| self.t.t("exp.unavailable"))?;
@@ -1062,7 +1075,6 @@ impl HidroApp {
                 let data = document::build(p, res, &p.network_sections, &today, &tr);
                 docx::render(MEMORIU_TEMPLATE, &data).map(|(bytes, _missing)| bytes)
             }
-            ExportId::Png2d | ExportId::Png3d => Err(self.t.t("exp.unavailable").to_string()),
             _ => self.export_document(id, p),
         }
     }
@@ -1120,67 +1132,35 @@ impl HidroApp {
         }
     }
 
-    /// Rulează coada de exporturi, câte puțin la fiecare cadru. Imaginile (PNG) se iau din
-    /// vederile pasului 8: aplicația trece scurt acolo, face captura și revine.
+    /// Rulează coada de exporturi, câte un fișier pe cadru; cele lente se așteaptă fără a bloca
+    /// interfața.
     fn drive_export(&mut self, ctx: &egui::Context) {
+        use std::sync::mpsc::TryRecvError;
         let Some(mut job) = self.export_job.take() else { return };
-        loop {
-            if let Some(cap) = &mut job.cap {
-                cap.frames += 1;
-                let id = cap.id;
-                let waited = cap.started.elapsed();
-                if !cap.requested {
-                    let loading = id == ExportId::Png3d && self.net_ui.view3d.terrain_loading() && waited < Duration::from_secs(20);
-                    if cap.frames >= 4 && !loading {
-                        cap.requested = true;
-                        if id == ExportId::Png2d {
-                            self.net_ui.canvas.request_png(ctx);
-                        } else {
-                            self.net_ui.view3d.request_png(ctx);
-                        }
-                    }
-                    ctx.request_repaint();
-                    break;
+        if let Some((id, rx)) = &job.work {
+            let id = *id;
+            match rx.try_recv() {
+                Ok(res) => {
+                    job.work = None;
+                    self.write_export(&mut job, id, res);
                 }
-                let ready = if id == ExportId::Png2d { self.net_ui.canvas.png_ready.take() } else { self.net_ui.view3d.png_ready.take() };
-                match ready {
-                    Some(res) => {
-                        job.cap = None;
-                        self.write_export(&mut job, id, res);
-                    }
-                    None if waited > Duration::from_secs(30) => {
-                        job.cap = None;
-                        job.errs.push(format!("{}: {}", id.ext(), self.t.t("exp.timeout")));
-                    }
-                    None => {
-                        ctx.request_repaint();
-                        break;
-                    }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    job.work = None;
+                    job.errs.push(format!("{}: {}", id.ext(), self.t.t("exp.unavailable")));
                 }
-                continue;
             }
-            let Some(id) = job.queue.pop_front() else {
-                // Gata: revenim la pasul de unde s-a pornit și anunțăm rezultatul.
-                if let Some(p) = &mut self.project {
-                    p.current_step = job.restore.0;
-                }
-                self.net_ui.show_3d = job.restore.1;
-                self.finish_export_report(&job);
-                return;
-            };
-            if id.needs_capture() {
-                if let Some(p) = &mut self.project {
-                    p.current_step = 8;
-                }
-                self.net_ui.show_3d = id == ExportId::Png3d;
-                self.net_ui.expanded = false;
-                job.cap = Some(ExportCap { id, frames: 0, requested: false, started: Instant::now() });
-                ctx.request_repaint();
-                break;
+        } else if let Some(id) = job.queue.pop_front() {
+            if id.is_slow() {
+                job.work = Some((id, self.export_in_background(ctx, id)));
+            } else {
+                let bytes = self.export_bytes(id);
+                self.write_export(&mut job, id, bytes);
             }
-            let bytes = self.export_bytes(id);
-            self.write_export(&mut job, id, bytes);
+        } else {
+            return self.finish_export_report(&job);
         }
+        ctx.request_repaint_after(Duration::from_millis(if job.work.is_some() { 100 } else { 0 }));
         self.export_job = Some(job);
     }
 

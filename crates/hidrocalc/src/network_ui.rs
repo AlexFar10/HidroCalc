@@ -50,6 +50,8 @@ pub struct NetworkUi {
     pub export_sel: std::collections::BTreeSet<ExportId>,
     /// Export cerut din panou (unul sau mai multe); îl execută aplicația.
     pub export_req: Option<Vec<ExportId>>,
+    /// Modelele 3D se exportă fără teren.
+    pub model_without_terrain: bool,
     /// Un export rulează (butoanele se blochează).
     pub export_busy: bool,
     /// Numele variantei de salvat (pasul 9).
@@ -75,9 +77,9 @@ pub enum ExportId {
 }
 
 impl ExportId {
-    /// Imaginile se obțin din captura ecranului (pasul 8), deci cer o procedură specială.
-    pub fn needs_capture(self) -> bool {
-        matches!(self, ExportId::Png2d | ExportId::Png3d)
+    /// Imaginile și modelele 3D pot aștepta harta sau terenul: se fac pe alt fir de execuție.
+    pub fn is_slow(self) -> bool {
+        matches!(self, ExportId::Png2d | ExportId::Png3d | ExportId::Dxf3d | ExportId::Glb | ExportId::Stl)
     }
     pub fn ext(self) -> &'static str {
         match self {
@@ -496,7 +498,7 @@ pub fn step8(ui: &mut Ui, t: &I18n, p: &mut ProjectData, r: &ProjectResults, st:
     // Fără titlu: pasul e marcat în bara de sus, iar locul rămâne desenului.
     let area_h = area_height(ui, st.expanded);
     st.canvas.problems = crate::check_ui::problem_sections(p, r);
-    st.canvas.tints = crate::tint::compute(p, r, t, ui.visuals().dark_mode && !st.canvas.is_capturing());
+    st.canvas.tints = crate::tint::compute(p, r, t, ui.visuals().dark_mode);
     w::card(ui, |ui| {
         if st.show_3d {
             st.view3d.ui(ui, t, p, area_h);

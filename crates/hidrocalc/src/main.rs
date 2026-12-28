@@ -12,6 +12,7 @@ mod i18n;
 mod map_ui;
 mod mesh3d;
 mod network_ui;
+mod offscreen;
 mod steps;
 mod terrain_sync;
 mod theme;
