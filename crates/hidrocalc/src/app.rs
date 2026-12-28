@@ -429,7 +429,7 @@ impl HidroApp {
     fn logo_id(&mut self, ctx: &egui::Context) -> egui::TextureId {
         if self.logo.is_none() {
             let img =
-                image::load_from_memory_with_format(include_bytes!("../../../assets/icons/icon.png"), image::ImageFormat::Png).map(|i| i.to_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+                image::load_from_memory_with_format(include_bytes!("../../../assets/icons/logo.png"), image::ImageFormat::Png).map(|i| i.to_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
             let size = [img.width() as usize, img.height() as usize];
             let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
             self.logo = Some(ctx.load_texture("logo", color, egui::TextureOptions::LINEAR));
