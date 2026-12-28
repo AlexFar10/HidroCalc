@@ -1,8 +1,8 @@
 # Jurnal de modificări
 
-## Nepublicat (ramura `redesign`)
+## Interfața nouă (decembrie 2026)
 
-**Interfață nouă**
+**Interfață**
 - Unsprezece pași scurți, grupați pe Date, Debite, Rețea și Predare. Fostul pas 8 e împărțit în Traseu și Dimensionare, iar fostul pas 9 în Rezultate și Documente.
 - Fără bară laterală: numele proiectului din stânga sus deschide meniul (istoric, duplicare, import, limbă).
 - Fiecare pas arată datele alături de un desen care se schimbă odată cu ele: creșterea populației, drumul apei, hidrantul, rezervorul pe deal.
